@@ -3,7 +3,7 @@
 // @namespace    road-to-5m
 // @updateURL    https://raw.githubusercontent.com/MurdocAI/road-to-5m-script/main/scoremer-late-goal-alert.user.js
 // @downloadURL  https://raw.githubusercontent.com/MurdocAI/road-to-5m-script/main/scoremer-late-goal-alert.user.js
-// @version      3.18
+// @version      3.19
 // @description  Lê a lista live completa (lv.scoremer.com) a cada minuto; alerta Telegram quando um jogo cumpre as 3 regras.
 // @match        https://lv.scoremer.com/pt/
 // @match        https://lv.scoremer.com/pt/#*
@@ -151,6 +151,9 @@
 
   // ---------- Golos ATUALIZADOS (página do jogo, não a lista) ----------
   const splitEvents = t => t.split(/(?<![\d+])(?=\d+(?:\+\d+)?' - )/);
+  // v3.19: no Scoremer o ESTADO da linha nos descontos tem "+": "45'+3", "46'+3" (1T) ou "92'+4" (2T); o prolongamento é "97'", "116'" (sem +).
+  // Nos EVENTOS (lista e página do jogo) os descontos são "45+2'" / "90+3'" → parseInt dá 45 / 90.
+  const inStoppage = st => /^\d+'\s*\+/.test(st);
   const isGoal = t => /^\d+(?:\+\d+)?' - (?:\d+\.° Golo|\d+º Gol\b)/.test(t) && !/anulado/i.test(t);
   async function freshGoals(id) {
     const h = await pageGet('https://www.scoremer.com/pt/match_live/' + id);
@@ -261,7 +264,7 @@
   const badge = document.createElement('div');
   badge.style.cssText = 'position:fixed;bottom:10px;left:10px;z-index:99999;background:#222;color:#fff;font:12px/1.4 Arial;padding:6px 10px;border-radius:4px;opacity:.9;max-width:90vw';
   document.body.appendChild(badge);
-  const VER = 'v3.18 · sofridos ' + (CFG.CONCEDED_MODE === 'all' ? 'TODOS' : 'HA');
+  const VER = 'v3.19 · sofridos ' + (CFG.CONCEDED_MODE === 'all' ? 'TODOS' : 'HA');
   const status = t => { badge.textContent = `⚽ Alerta golo tardio (${VER}) — ` + t; };
 
   // ---------- Caixa para colar o token (só aparece se faltar) ----------
@@ -463,8 +466,10 @@
       const curTotal = sc.length ? (+sc[1] + +sc[2]) : null;
       const ageMin = (Date.now() - p.t0) / 60000;
       const increased = curTotal !== null && curTotal > (p.total0 ?? 0);
+      if (/^(HT|Int)/i.test(st)) p.sawHT = true;
+      // v3.19: descontos da 1.ª parte ("46'+3") ainda são 1.ª parte — só acaba no intervalo
       const halfOver = p.half === '1T'
-        ? (!rowEl || /^(HT|Int|FT)/i.test(st) || (curMin !== null && curMin >= 46) || ageMin > 45)
+        ? (!rowEl || /^(HT|Int|FT)/i.test(st) || !!p.sawHT || (curMin !== null && curMin >= 55 && !inStoppage(st)) || ageMin > 75)
         : (!rowEl || /^FT/i.test(st) || ageMin > 50);
       const ambiguous = p.half === '1T' && increased && curMin !== null && curMin >= 46; // golo pode ter sido já na 2ª parte
       if (increased && !ambiguous && !p.alert) { updRow(p.key, p.uid, { res: 'S', golo_min: curMin ?? '' }); continue; }
@@ -580,12 +585,12 @@
     GM_setValue(MSTATE_KEY, ms);
   }
   // conta golos e cartões na página do jogo (último recurso antes de dar ❌)
-  async function pageCounts(id, maxMin = 999) {
+  async function pageCounts(id, maxMin = 90) {
     const fg = await freshGoals(id);
     const d = new DOMParser().parseFromString(fg.html, 'text/html');
     const t = (d.querySelector('main') || d.body).textContent.replace(/\s+/g, ' ');
     const ev = splitEvents(t).filter(e => /^\d+(?:\+\d+)?' - /.test(e));
-    return { goals: fg.goals.length, yellows: ev.filter(e => parseInt(e) <= maxMin && /Cart[aã]o Amarelo/i.test(e) && !/anulad|cancel/i.test(e)).length, reds: ev.filter(e => parseInt(e) <= maxMin && /Cart[aã]o Vermelho|Segundo Amarelo/i.test(e) && !/anulad|cancel/i.test(e)).length }; // v3.18: o Scoremer escreve os descontos como 91', 92'… — não se pode cortar nos 90'
+    return { goals: fg.goals.length, yellows: ev.filter(e => parseInt(e) <= maxMin && /Cart[aã]o Amarelo/i.test(e) && !/anulad|cancel/i.test(e)).length, reds: ev.filter(e => parseInt(e) <= maxMin && /Cart[aã]o Vermelho|Segundo Amarelo/i.test(e) && !/anulad|cancel/i.test(e)).length }; // eventos: descontos "90+3'" → 90 (contam); prolongamento "97'" → 97 (não conta)
   }
   async function stratResolve() {
     const pl = GM_getValue(SPEND_KEY, []);
@@ -601,31 +606,29 @@
         const sc = rowEl.children[3].textContent.trim().match(/^(\d+) : (\d+)/), mm = st.match(/^(\d+)/);
         if (sc) x = { id: p.id, score: `${sc[1]}-${sc[2]}`, hcap: p.F === 'H' ? -1 : 1, min: mm ? +mm[1] : (/^(HT|Int)/i.test(st) ? 45 : 999), ...cards(rowEl.children) };
       }
-      // v3.18: no Scoremer os DESCONTOS aparecem como 91', 92'… (não "90+1"), por isso o minuto > 90 NÃO quer dizer prolongamento.
-      // Fim do tempo regulamentar = depois dos 88' o estado deixa de ser um minuto (FT / pausa antes do prolongamento),
-      // ou aparece ET/AET/Prol/Pen, ou o minuto chega aos 106' (descontos nunca são tão longos).
+      // v3.19: estado nos descontos = "92'+4" (com +) → ainda é tempo regulamentar. Prolongamento = minuto > 90 SEM + ("97'"), ou ET/Pen.
       const numeric = /^\d+/.test(st);
       if (x && numeric && x.min >= 88) p.seen88 = true;
-      if (/\b(ET|AET|Prol\w*|Pen\w*)\b/i.test(st) || (numeric && x && x.min >= 106)) p.etSeen = true;
-      const regEnd = !!p.seen88 && (!numeric || !!p.etSeen);
+      const etNow = /\b(ET|AET|Prol\w*|Pen\w*)\b/i.test(st) || (numeric && x && x.min > 90 && !inStoppage(st));
+      const regEnd = !!p.seen88 && (!numeric || etNow);
       let hit = false, min = x ? x.min : '', scorer = '';
       if (x) {
         const v = favView(x), anyGoal = p.tot0 !== undefined, tot = v.fg + v.ug; // v3.12: aposta = mais 1 golo de qualquer equipa
         if (p.sId === 'S3') {
-          const red = (x.redH || 0) + (x.redA || 0);
-          if (!p.etSeen) { p.regYel = v.yel; p.regRed = red; } // fotografia dos cartões enquanto ainda é tempo regulamentar (90' + descontos)
-          hit = (p.regYel ?? v.yel) > p.yel0; // aposta: só amarelos (vermelhos/2.º amarelo não contam na casa de apostas)
-          if (p.red0 !== undefined && (p.regRed ?? red) > p.red0) p.evento = true; // estatística: houve cartão (vermelho/2.º amarelo)
+          if (!etNow && numeric) { // a lista só serve enquanto é tempo regulamentar; no fim, decide a página do jogo (eventos ≤ 90+x)
+            hit = v.yel > p.yel0; // aposta: só amarelos (vermelhos/2.º amarelo não contam na casa de apostas)
+            if (p.red0 !== undefined && (x.redH || 0) + (x.redA || 0) > p.red0) p.evento = true; // estatística: houve cartão
+          }
         }
-        else if (p.sId === 'S5') hit = (anyGoal ? tot > p.tot0 : v.fg > p.fg0) && x.min <= 50;
+        else if (p.sId === 'S5') hit = (anyGoal ? tot > p.tot0 : v.fg > p.fg0) && (x.min <= 45 || inStoppage(st) || /^(HT|Int)/i.test(st)); // v3.19: só golos da 1.ª parte (descontos "46'+3" incluídos)
         else hit = anyGoal ? tot > p.tot0 : v.fg > p.fg0;
         if (hit && p.sId !== 'S3') scorer = v.fg > p.fg0 ? (p.favName || 'favorito') : (p.azarName || 'azarão');
       }
       const over = p.sId === 'S5'
-        ? (!rowEl || /^(HT|Int|FT)/i.test(st) || (x && x.min >= 46) || age > 30)
+        ? (!rowEl || /^(HT|Int|FT)/i.test(st) || (x && x.min >= 55 && !inStoppage(st)) || age > 40)
         : (!rowEl || /^FT/i.test(st) || age > 120 || (p.sId === 'S3' && regEnd));
       // v3.14: antes de dar ❌, confirma na página do jogo (cartão/golo nos descontos que a lista não mostrou a tempo)
-      if (!hit && over && p.sId !== 'S5' && !(p.sId === 'S3' && p.etSeen)) { // com prolongamento já começado a página mistura cartões do prolongamento: fica a fotografia
+      if (!hit && over && p.sId !== 'S5') {
         try {
           const pc = await pageCounts(p.id);
           if (p.sId === 'S3' ? pc.yellows > p.yel0 : (p.tot0 !== undefined && pc.goals > p.tot0)) { hit = true; min = 'fim'; }
@@ -666,7 +669,7 @@
         const sc = scOf((rowEl.children[3].textContent.trim().match(/^\d+ : \d+/) || [''])[0]);
         if (sc) {
           // fim da parte apostada (1T): guarda o resultado ao intervalo
-          if (p.half === '1T' && !p.scPart && (/^(HT|Int)/i.test(st) || (curMin !== null && curMin >= 46))) p.scPart = p.last;
+          if (p.half === '1T' && !p.scPart && (/^(HT|Int)/i.test(st) || (curMin !== null && curMin >= 55 && !inStoppage(st)))) p.scPart = p.last; // v3.19: "46'+3" ainda é 1.ª parte
           // quem marcou o 1.º golo depois do registo
           if (!p.first && sc[0] + sc[1] > p.sc0[0] + p.sc0[1]) {
             const dh = sc[0] - p.sc0[0], da = sc[1] - p.sc0[1];
