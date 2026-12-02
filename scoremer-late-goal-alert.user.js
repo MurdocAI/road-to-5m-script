@@ -3,7 +3,7 @@
 // @namespace    road-to-5m
 // @updateURL    https://raw.githubusercontent.com/MurdocAI/road-to-5m-script/main/scoremer-late-goal-alert.user.js
 // @downloadURL  https://raw.githubusercontent.com/MurdocAI/road-to-5m-script/main/scoremer-late-goal-alert.user.js
-// @version      3.17
+// @version      3.18
 // @description  Lê a lista live completa (lv.scoremer.com) a cada minuto; alerta Telegram quando um jogo cumpre as 3 regras.
 // @match        https://lv.scoremer.com/pt/
 // @match        https://lv.scoremer.com/pt/#*
@@ -261,7 +261,7 @@
   const badge = document.createElement('div');
   badge.style.cssText = 'position:fixed;bottom:10px;left:10px;z-index:99999;background:#222;color:#fff;font:12px/1.4 Arial;padding:6px 10px;border-radius:4px;opacity:.9;max-width:90vw';
   document.body.appendChild(badge);
-  const VER = 'v3.17 · sofridos ' + (CFG.CONCEDED_MODE === 'all' ? 'TODOS' : 'HA');
+  const VER = 'v3.18 · sofridos ' + (CFG.CONCEDED_MODE === 'all' ? 'TODOS' : 'HA');
   const status = t => { badge.textContent = `⚽ Alerta golo tardio (${VER}) — ` + t; };
 
   // ---------- Caixa para colar o token (só aparece se faltar) ----------
@@ -580,12 +580,12 @@
     GM_setValue(MSTATE_KEY, ms);
   }
   // conta golos e cartões na página do jogo (último recurso antes de dar ❌)
-  async function pageCounts(id) {
+  async function pageCounts(id, maxMin = 999) {
     const fg = await freshGoals(id);
     const d = new DOMParser().parseFromString(fg.html, 'text/html');
     const t = (d.querySelector('main') || d.body).textContent.replace(/\s+/g, ' ');
     const ev = splitEvents(t).filter(e => /^\d+(?:\+\d+)?' - /.test(e));
-    return { goals: fg.goals.length, yellows: ev.filter(e => parseInt(e) <= 90 && /Cart[aã]o Amarelo/i.test(e) && !/anulad|cancel/i.test(e)).length, reds: ev.filter(e => parseInt(e) <= 90 && /Cart[aã]o Vermelho|Segundo Amarelo/i.test(e) && !/anulad|cancel/i.test(e)).length }; // v3.15: só 90' + descontos (90+x conta como 90)
+    return { goals: fg.goals.length, yellows: ev.filter(e => parseInt(e) <= maxMin && /Cart[aã]o Amarelo/i.test(e) && !/anulad|cancel/i.test(e)).length, reds: ev.filter(e => parseInt(e) <= maxMin && /Cart[aã]o Vermelho|Segundo Amarelo/i.test(e) && !/anulad|cancel/i.test(e)).length }; // v3.18: o Scoremer escreve os descontos como 91', 92'… — não se pode cortar nos 90'
   }
   async function stratResolve() {
     const pl = GM_getValue(SPEND_KEY, []);
@@ -601,14 +601,21 @@
         const sc = rowEl.children[3].textContent.trim().match(/^(\d+) : (\d+)/), mm = st.match(/^(\d+)/);
         if (sc) x = { id: p.id, score: `${sc[1]}-${sc[2]}`, hcap: p.F === 'H' ? -1 : 1, min: mm ? +mm[1] : (/^(HT|Int)/i.test(st) ? 45 : 999), ...cards(rowEl.children) };
       }
-      // v3.15: prolongamento (minuto > 90 sem '+', ou estado ET/Prol) — a aposta de cartões só conta os 90' + descontos
-      const et = /^(ET|AET|Prol|Pen)/i.test(st) || (/^\d+'/.test(st) && parseInt(st) > 90);
+      // v3.18: no Scoremer os DESCONTOS aparecem como 91', 92'… (não "90+1"), por isso o minuto > 90 NÃO quer dizer prolongamento.
+      // Fim do tempo regulamentar = depois dos 88' o estado deixa de ser um minuto (FT / pausa antes do prolongamento),
+      // ou aparece ET/AET/Prol/Pen, ou o minuto chega aos 106' (descontos nunca são tão longos).
+      const numeric = /^\d+/.test(st);
+      if (x && numeric && x.min >= 88) p.seen88 = true;
+      if (/\b(ET|AET|Prol\w*|Pen\w*)\b/i.test(st) || (numeric && x && x.min >= 106)) p.etSeen = true;
+      const regEnd = !!p.seen88 && (!numeric || !!p.etSeen);
       let hit = false, min = x ? x.min : '', scorer = '';
       if (x) {
         const v = favView(x), anyGoal = p.tot0 !== undefined, tot = v.fg + v.ug; // v3.12: aposta = mais 1 golo de qualquer equipa
-        if (p.sId === 'S3' && !et) {
-          hit = v.yel > p.yel0; // aposta: só amarelos (vermelhos/2.º amarelo não contam na casa de apostas)
-          if (p.red0 !== undefined && (x.redH || 0) + (x.redA || 0) > p.red0) p.evento = true; // estatística: houve cartão (vermelho/2.º amarelo)
+        if (p.sId === 'S3') {
+          const red = (x.redH || 0) + (x.redA || 0);
+          if (!p.etSeen) { p.regYel = v.yel; p.regRed = red; } // fotografia dos cartões enquanto ainda é tempo regulamentar (90' + descontos)
+          hit = (p.regYel ?? v.yel) > p.yel0; // aposta: só amarelos (vermelhos/2.º amarelo não contam na casa de apostas)
+          if (p.red0 !== undefined && (p.regRed ?? red) > p.red0) p.evento = true; // estatística: houve cartão (vermelho/2.º amarelo)
         }
         else if (p.sId === 'S5') hit = (anyGoal ? tot > p.tot0 : v.fg > p.fg0) && x.min <= 50;
         else hit = anyGoal ? tot > p.tot0 : v.fg > p.fg0;
@@ -616,9 +623,9 @@
       }
       const over = p.sId === 'S5'
         ? (!rowEl || /^(HT|Int|FT)/i.test(st) || (x && x.min >= 46) || age > 30)
-        : (!rowEl || /^FT/i.test(st) || age > 120 || (p.sId === 'S3' && et));
+        : (!rowEl || /^FT/i.test(st) || age > 120 || (p.sId === 'S3' && regEnd));
       // v3.14: antes de dar ❌, confirma na página do jogo (cartão/golo nos descontos que a lista não mostrou a tempo)
-      if (!hit && over && p.sId !== 'S5') {
+      if (!hit && over && p.sId !== 'S5' && !(p.sId === 'S3' && p.etSeen)) { // com prolongamento já começado a página mistura cartões do prolongamento: fica a fotografia
         try {
           const pc = await pageCounts(p.id);
           if (p.sId === 'S3' ? pc.yellows > p.yel0 : (p.tot0 !== undefined && pc.goals > p.tot0)) { hit = true; min = 'fim'; }
