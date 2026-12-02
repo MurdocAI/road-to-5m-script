@@ -3,7 +3,7 @@
 // @namespace    road-to-5m
 // @updateURL    https://raw.githubusercontent.com/MurdocAI/road-to-5m-script/main/scoremer-late-goal-alert.user.js
 // @downloadURL  https://raw.githubusercontent.com/MurdocAI/road-to-5m-script/main/scoremer-late-goal-alert.user.js
-// @version      3.16
+// @version      3.17
 // @description  Lê a lista live completa (lv.scoremer.com) a cada minuto; alerta Telegram quando um jogo cumpre as 3 regras.
 // @match        https://lv.scoremer.com/pt/
 // @match        https://lv.scoremer.com/pt/#*
@@ -261,7 +261,7 @@
   const badge = document.createElement('div');
   badge.style.cssText = 'position:fixed;bottom:10px;left:10px;z-index:99999;background:#222;color:#fff;font:12px/1.4 Arial;padding:6px 10px;border-radius:4px;opacity:.9;max-width:90vw';
   document.body.appendChild(badge);
-  const VER = 'v3.16 · sofridos ' + (CFG.CONCEDED_MODE === 'all' ? 'TODOS' : 'HA');
+  const VER = 'v3.17 · sofridos ' + (CFG.CONCEDED_MODE === 'all' ? 'TODOS' : 'HA');
   const status = t => { badge.textContent = `⚽ Alerta golo tardio (${VER}) — ` + t; };
 
   // ---------- Caixa para colar o token (só aparece se faltar) ----------
@@ -501,7 +501,7 @@
   const STRAT_KEY = 'strat_log', SPEND_KEY = 'strat_pending', MSTATE_KEY = 'mstate';
   const STRATS = {
     S1: 'Vermelho no favorito (ainda sem golo dele) → jogo deve ter mais um golo',
-    S2: 'Favorito a perder por 3+ sem marcar → jogo deve ter mais um golo',
+    S2: 'Favorito a perder por 3+ (desde antes dos 80\') sem marcar → jogo deve ter mais um golo',
     S3: 'Favorito a perder/empatar e a carregar desde os 80\' → mais um amarelo',
     S4: 'Favorito esteve a perder por 3+ e já está a 1 → jogo deve ter mais um golo',
     S5: 'Favorito a perder por 2 na 1ª parte e fez o 2-1 → mais um golo antes do intervalo',
@@ -528,7 +528,7 @@
 
       const fire = [];
       if (v.red > 0 && v.fg === 0 && x.min < 85) fire.push('S1');
-      if (d >= 3 && v.fg === 0 && x.min < 88) fire.push('S2');
+      if (d >= 3 && v.fg === 0 && x.last !== null && x.last < 80 && x.min < 88) fire.push('S2'); // v3.17: o 3.º golo do azarão tem de ser antes dos 80'
       if (st.maxDef >= 3 && d === 1 && x.min < 88) fire.push('S4');
       if (x.min <= 42 && st.maxDef1H >= 2 && d === 1 && v.fg >= 1) fire.push('S5');
       if (st.z75 && v.fg === 1 && v.ug === 0 && x.min < 88) fire.push('S6');
