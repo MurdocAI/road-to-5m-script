@@ -1,4 +1,4 @@
-// CORE 3.21 — código principal (o carregador vai buscar este ficheiro; a 1.ª linha tem de ser '// CORE x.y')
+// CORE 3.22 — código principal (o carregador vai buscar este ficheiro; a 1.ª linha tem de ser '// CORE x.y')
 (function () {
   'use strict';
 
@@ -251,7 +251,7 @@
   const badge = document.createElement('div');
   badge.style.cssText = 'position:fixed;bottom:10px;left:10px;z-index:99999;background:#222;color:#fff;font:12px/1.4 Arial;padding:6px 10px;border-radius:4px;opacity:.9;max-width:90vw';
   document.body.appendChild(badge);
-  const VER = 'v3.21 · sofridos ' + (CFG.CONCEDED_MODE === 'all' ? 'TODOS' : 'HA');
+  const VER = 'v3.22 · sofridos ' + (CFG.CONCEDED_MODE === 'all' ? 'TODOS' : 'HA');
   const status = t => { badge.textContent = `⚽ Alerta golo tardio (${VER}) — ` + t; };
 
   // ---------- Caixa para colar o token (só aparece se faltar) ----------
@@ -811,6 +811,13 @@
     return /Just a moment|Verify you are human|Performing security verification|Um momento|Verifique que é humano/i.test(txt)
       || !!document.querySelector('#challenge-form, #cf-challenge-running, iframe[src*="challenges.cloudflare.com"]');
   };
+  // v3.22: página de ERRO do próprio Scoremer (servidor deles em baixo: 524/502/503/timeout) — diferente da verificação da Cloudflare
+  const isOriginError = () => {
+    if (isChallenge()) return false;
+    const txt = (document.title || '') + ' ' + (document.body ? document.body.innerText.slice(0, 3000) : '');
+    return /Error code 5\d\d|A timeout occurred|Bad gateway|Web server is down|Service (temporarily )?unavailable|Connection timed out|origin is unreachable|\b5(02|03|04|20|21|22|23|24|25|26)\b:/i.test(txt);
+  };
+  const ERR_WAITS = [3, 5, 10, 15]; // minutos entre recargas enquanto o Scoremer está em baixo (depois fica nos 15)
   const blockedNow = () => Date.now() - GM_getValue('pw_ok', Date.now()) > CFG.CF_WARN_MIN * 60000;
   function pageWatch() {
     const nowMs = Date.now(), hr = new Date().getHours(), inHours = hr >= CFG.HOUR_FROM && hr < CFG.HOUR_TO;
@@ -818,6 +825,26 @@
     const liveRows = rowsEl.filter(r => r.children[1] && /^\d+(?:\+\d+)?'/.test(r.children[1].textContent.trim()));
     const ok = !isChallenge() && rowsEl.length > 0;
     if (ok) GM_setValue('pw_ok', nowMs);
+    // v3.22: Scoremer em baixo → recarrega com intervalos crescentes (3, 5, 10, 15, 15… min + 0–60 s ao acaso)
+    if (!ok && isOriginError()) {
+      if (!GM_getValue('err_since', 0)) {
+        GM_setValue('err_since', nowMs); GM_setValue('err_n', 0); GM_setValue('err_last', nowMs);
+        if (inHours) tg('⚠️ O site do Scoremer está em baixo (erro do servidor deles). Vou recarregar sozinho a cada 3, 5, 10 e depois 15 min até voltar.');
+      }
+      const n = GM_getValue('err_n', 0), wait = ERR_WAITS[Math.min(n, ERR_WAITS.length - 1)] * 60000 + (GM_getValue('err_jit', 0) || 0);
+      if (nowMs - GM_getValue('err_last', nowMs) >= wait) {
+        GM_setValue('err_n', n + 1); GM_setValue('err_last', nowMs); GM_setValue('err_jit', Math.floor(Math.random() * 60000));
+        location.reload();
+      }
+      status(`Scoremer em baixo — próxima tentativa daqui a ${Math.max(0, Math.round((wait - (nowMs - GM_getValue('err_last', nowMs))) / 60000))} min`);
+      return;
+    }
+    if (ok && GM_getValue('err_since', 0)) {
+      const mins = Math.round((nowMs - GM_getValue('err_since', nowMs)) / 60000), nr = GM_getValue('err_n', 0);
+      GM_setValue('err_since', 0); GM_setValue('err_n', 0);
+      if (inHours) tg(`✅ Scoremer de volta (esteve em baixo ~${mins} min, ${nr} recargas) — a vigiar jogos.`);
+      GM_setValue('pw_warned', false);
+    }
     // aviso: página bloqueada (Cloudflare) ou sem lista há mais de CF_WARN_MIN minutos
     if (!ok && inHours && blockedNow() && !GM_getValue('pw_warned', false)) {
       GM_setValue('pw_warned', true);

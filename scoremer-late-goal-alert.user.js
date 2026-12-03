@@ -3,7 +3,7 @@
 // @namespace    road-to-5m
 // @updateURL    https://raw.githubusercontent.com/MurdocAI/road-to-5m-script/main/scoremer-late-goal-alert.user.js
 // @downloadURL  https://raw.githubusercontent.com/MurdocAI/road-to-5m-script/main/scoremer-late-goal-alert.user.js
-// @version      3.21
+// @version      3.22
 // @description  Lê a lista live completa (lv.scoremer.com) a cada minuto; alerta Telegram quando um jogo cumpre as 3 regras. Atualiza-se sozinho a partir do GitHub.
 // @match        https://lv.scoremer.com/pt/
 // @match        https://lv.scoremer.com/pt/#*
@@ -27,7 +27,7 @@
 // De 15 em 15 min pergunta ao GitHub se há versão nova (não toca no Scoremer). Se houver, recarrega a página
 // UMA vez, num minuto em que nenhum jogo com |AH| >= 1 esteja nas janelas (30–38' / 76–85'), no máximo 45 min depois.
 const R5M_CORE_URL = 'https://raw.githubusercontent.com/MurdocAI/road-to-5m-script/main/core.js';
-const R5M_EMBED_VER = '3.21';
+const R5M_EMBED_VER = '3.22';
 const r5mVer = code => ((String(code || '').match(/^\/\/ CORE (\d+(?:\.\d+)*)/) || [])[1]) || '';
 const r5mCmp = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; };
 function r5mTg(text) {
@@ -71,7 +71,12 @@ function r5mCheck() {
 function r5mMaybeReload() {
   if (!r5mPendingSince) return;
   const rows = [...document.querySelectorAll('tr[id^="r"]')];
-  if (!rows.length) return; // página bloqueada / sem lista: não recarrega
+  if (!rows.length) { // sem lista: só recarrega se for página de ERRO do Scoremer (nunca na verificação da Cloudflare)
+    const txt = (document.title || '') + ' ' + (document.body ? document.body.innerText.slice(0, 3000) : '');
+    const challenge = /Just a moment|Verify you are human|Performing security verification/i.test(txt) || !!document.querySelector('#challenge-form, iframe[src*="challenges.cloudflare.com"]');
+    if (!challenge && /Error code 5\d\d|A timeout occurred|Bad gateway|Web server is down|Service (temporarily )?unavailable/i.test(txt) && Date.now() - r5mPendingSince > 3 * 60000) location.reload();
+    return;
+  }
   const busy = rows.some(r => {
     const c = r.children; if (!c || c.length < 3) return false;
     const m = parseInt(c[1].textContent); const hc = (c[2].textContent.match(/\(([-+]?\d+(?:\.\d+)?)\)/) || [])[1];
@@ -85,7 +90,7 @@ setInterval(r5mMaybeReload, 60 * 1000);
 // =============================================================
 
 if (!r5mRan) {
-// ----- versão embutida (v3.21) -----
+// ----- versão embutida (v3.22) -----
 (function () {
   'use strict';
 
@@ -338,7 +343,7 @@ if (!r5mRan) {
   const badge = document.createElement('div');
   badge.style.cssText = 'position:fixed;bottom:10px;left:10px;z-index:99999;background:#222;color:#fff;font:12px/1.4 Arial;padding:6px 10px;border-radius:4px;opacity:.9;max-width:90vw';
   document.body.appendChild(badge);
-  const VER = 'v3.21 · sofridos ' + (CFG.CONCEDED_MODE === 'all' ? 'TODOS' : 'HA');
+  const VER = 'v3.22 · sofridos ' + (CFG.CONCEDED_MODE === 'all' ? 'TODOS' : 'HA');
   const status = t => { badge.textContent = `⚽ Alerta golo tardio (${VER}) — ` + t; };
 
   // ---------- Caixa para colar o token (só aparece se faltar) ----------
@@ -898,6 +903,13 @@ if (!r5mRan) {
     return /Just a moment|Verify you are human|Performing security verification|Um momento|Verifique que é humano/i.test(txt)
       || !!document.querySelector('#challenge-form, #cf-challenge-running, iframe[src*="challenges.cloudflare.com"]');
   };
+  // v3.22: página de ERRO do próprio Scoremer (servidor deles em baixo: 524/502/503/timeout) — diferente da verificação da Cloudflare
+  const isOriginError = () => {
+    if (isChallenge()) return false;
+    const txt = (document.title || '') + ' ' + (document.body ? document.body.innerText.slice(0, 3000) : '');
+    return /Error code 5\d\d|A timeout occurred|Bad gateway|Web server is down|Service (temporarily )?unavailable|Connection timed out|origin is unreachable|\b5(02|03|04|20|21|22|23|24|25|26)\b:/i.test(txt);
+  };
+  const ERR_WAITS = [3, 5, 10, 15]; // minutos entre recargas enquanto o Scoremer está em baixo (depois fica nos 15)
   const blockedNow = () => Date.now() - GM_getValue('pw_ok', Date.now()) > CFG.CF_WARN_MIN * 60000;
   function pageWatch() {
     const nowMs = Date.now(), hr = new Date().getHours(), inHours = hr >= CFG.HOUR_FROM && hr < CFG.HOUR_TO;
@@ -905,6 +917,26 @@ if (!r5mRan) {
     const liveRows = rowsEl.filter(r => r.children[1] && /^\d+(?:\+\d+)?'/.test(r.children[1].textContent.trim()));
     const ok = !isChallenge() && rowsEl.length > 0;
     if (ok) GM_setValue('pw_ok', nowMs);
+    // v3.22: Scoremer em baixo → recarrega com intervalos crescentes (3, 5, 10, 15, 15… min + 0–60 s ao acaso)
+    if (!ok && isOriginError()) {
+      if (!GM_getValue('err_since', 0)) {
+        GM_setValue('err_since', nowMs); GM_setValue('err_n', 0); GM_setValue('err_last', nowMs);
+        if (inHours) tg('⚠️ O site do Scoremer está em baixo (erro do servidor deles). Vou recarregar sozinho a cada 3, 5, 10 e depois 15 min até voltar.');
+      }
+      const n = GM_getValue('err_n', 0), wait = ERR_WAITS[Math.min(n, ERR_WAITS.length - 1)] * 60000 + (GM_getValue('err_jit', 0) || 0);
+      if (nowMs - GM_getValue('err_last', nowMs) >= wait) {
+        GM_setValue('err_n', n + 1); GM_setValue('err_last', nowMs); GM_setValue('err_jit', Math.floor(Math.random() * 60000));
+        location.reload();
+      }
+      status(`Scoremer em baixo — próxima tentativa daqui a ${Math.max(0, Math.round((wait - (nowMs - GM_getValue('err_last', nowMs))) / 60000))} min`);
+      return;
+    }
+    if (ok && GM_getValue('err_since', 0)) {
+      const mins = Math.round((nowMs - GM_getValue('err_since', nowMs)) / 60000), nr = GM_getValue('err_n', 0);
+      GM_setValue('err_since', 0); GM_setValue('err_n', 0);
+      if (inHours) tg(`✅ Scoremer de volta (esteve em baixo ~${mins} min, ${nr} recargas) — a vigiar jogos.`);
+      GM_setValue('pw_warned', false);
+    }
     // aviso: página bloqueada (Cloudflare) ou sem lista há mais de CF_WARN_MIN minutos
     if (!ok && inHours && blockedNow() && !GM_getValue('pw_warned', false)) {
       GM_setValue('pw_warned', true);

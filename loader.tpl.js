@@ -71,7 +71,12 @@ function r5mCheck() {
 function r5mMaybeReload() {
   if (!r5mPendingSince) return;
   const rows = [...document.querySelectorAll('tr[id^="r"]')];
-  if (!rows.length) return; // página bloqueada / sem lista: não recarrega
+  if (!rows.length) { // sem lista: só recarrega se for página de ERRO do Scoremer (nunca na verificação da Cloudflare)
+    const txt = (document.title || '') + ' ' + (document.body ? document.body.innerText.slice(0, 3000) : '');
+    const challenge = /Just a moment|Verify you are human|Performing security verification/i.test(txt) || !!document.querySelector('#challenge-form, iframe[src*="challenges.cloudflare.com"]');
+    if (!challenge && /Error code 5\d\d|A timeout occurred|Bad gateway|Web server is down|Service (temporarily )?unavailable/i.test(txt) && Date.now() - r5mPendingSince > 3 * 60000) location.reload();
+    return;
+  }
   const busy = rows.some(r => {
     const c = r.children; if (!c || c.length < 3) return false;
     const m = parseInt(c[1].textContent); const hc = (c[2].textContent.match(/\(([-+]?\d+(?:\.\d+)?)\)/) || [])[1];
