@@ -3,7 +3,7 @@
 // @namespace    road-to-5m
 // @updateURL    https://raw.githubusercontent.com/MurdocAI/road-to-5m-script/main/scoremer-late-goal-alert.user.js
 // @downloadURL  https://raw.githubusercontent.com/MurdocAI/road-to-5m-script/main/scoremer-late-goal-alert.user.js
-// @version      3.20
+// @version      3.21
 // @description  Lê a lista live completa (lv.scoremer.com) a cada minuto; alerta Telegram quando um jogo cumpre as 3 regras. Atualiza-se sozinho a partir do GitHub.
 // @match        https://lv.scoremer.com/pt/
 // @match        https://lv.scoremer.com/pt/#*
@@ -27,7 +27,7 @@
 // De 15 em 15 min pergunta ao GitHub se há versão nova (não toca no Scoremer). Se houver, recarrega a página
 // UMA vez, num minuto em que nenhum jogo com |AH| >= 1 esteja nas janelas (30–38' / 76–85'), no máximo 45 min depois.
 const R5M_CORE_URL = 'https://raw.githubusercontent.com/MurdocAI/road-to-5m-script/main/core.js';
-const R5M_EMBED_VER = '3.20';
+const R5M_EMBED_VER = '3.21';
 const r5mVer = code => ((String(code || '').match(/^\/\/ CORE (\d+(?:\.\d+)*)/) || [])[1]) || '';
 const r5mCmp = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; };
 function r5mTg(text) {
@@ -85,7 +85,7 @@ setInterval(r5mMaybeReload, 60 * 1000);
 // =============================================================
 
 if (!r5mRan) {
-// ----- versão embutida (v3.20) -----
+// ----- versão embutida (v3.21) -----
 (function () {
   'use strict';
 
@@ -220,7 +220,15 @@ if (!r5mRan) {
   // v3.19: no Scoremer o ESTADO da linha nos descontos tem "+": "45'+3", "46'+3" (1T) ou "92'+4" (2T); o prolongamento é "97'", "116'" (sem +).
   // Nos EVENTOS (lista e página do jogo) os descontos são "45+2'" / "90+3'" → parseInt dá 45 / 90.
   const inStoppage = st => /^\d+'\s*\+/.test(st);
-  const isGoal = t => /^\d+(?:\+\d+)?' - (?:\d+\.° Golo|\d+º Gol\b)/.test(t) && !/anulado/i.test(t);
+  // v3.21: golos anulados aparecem como "77' - 4.° Golo - Equipa(Disallowed Goal)" — não contam
+  const isGoal = t => /^\d+(?:\+\d+)?' - (?:\d+\.° Golo|\d+º Gol\b)/.test(t) && !/anulad|disallowed|cancel/i.test(t);
+  // v3.21: golos NOVOS depois de um registo feito ao minuto regMin, quando já se conheciam known golos.
+  // Golos no mesmo minuto do registo que já estavam no resultado não contam (antes contavam → falso ✅).
+  const newGoalsAfter = (list, regMin, known, get = g => g) => {
+    const s = list.slice().sort((a, b) => get(a) - get(b));
+    const before = s.filter(g => get(g) < regMin).length, same = s.filter(g => get(g) === regMin);
+    return [...same.slice(Math.max(0, known - before)), ...s.filter(g => get(g) > regMin)];
+  };
   async function freshGoals(id) {
     const h = await pageGet('https://www.scoremer.com/pt/match_live/' + id);
     const d = new DOMParser().parseFromString(h, 'text/html');
@@ -330,7 +338,7 @@ if (!r5mRan) {
   const badge = document.createElement('div');
   badge.style.cssText = 'position:fixed;bottom:10px;left:10px;z-index:99999;background:#222;color:#fff;font:12px/1.4 Arial;padding:6px 10px;border-radius:4px;opacity:.9;max-width:90vw';
   document.body.appendChild(badge);
-  const VER = 'v3.20 · sofridos ' + (CFG.CONCEDED_MODE === 'all' ? 'TODOS' : 'HA');
+  const VER = 'v3.21 · sofridos ' + (CFG.CONCEDED_MODE === 'all' ? 'TODOS' : 'HA');
   const status = t => { badge.textContent = `⚽ Alerta golo tardio (${VER}) — ` + t; };
 
   // ---------- Caixa para colar o token (só aparece se faltar) ----------
@@ -395,6 +403,7 @@ if (!r5mRan) {
     const fg = await freshGoals(x.id);
     const g = fg.goals;
     if (g.length) x.last = Math.max(x.last ?? 0, ...g);
+    x.n0 = Math.max(totalOf(x.score), g.length); // v3.21: golos já existentes no momento do registo
     const pr = pressure(fg.html, x.min);
     const evi = eventsInfo(fg.html, x.min, x.home, x.away);
     let c = null; try { c = await conceded(x.id); } catch (e) { /* sem histórico */ }
@@ -428,7 +437,7 @@ if (!r5mRan) {
   function logRow(key, x, extra, alert, label) {
     const uid = key + x.id + x.half + '_' + Date.now();
     addRow(key, { uid, t: now(), id: x.id, lg: x.lg, home: x.home, away: x.away, half: x.half, min: x.min, score: x.score, hcap: x.hcap, line: x.line, last: x.last ?? '', ...extra, res: '', golo_min: '' });
-    addPending({ uid, key, id: x.id, half: x.half, min: x.min, total0: totalOf(x.score), t0: Date.now(), alert, label: label || '' });
+    addPending({ uid, key, id: x.id, half: x.half, min: x.min, total0: Math.max(totalOf(x.score), x.n0 || 0), t0: Date.now(), alert, label: label || '' });
     addFinal(key, uid, x);
   }
 
@@ -549,7 +558,7 @@ if (!r5mRan) {
       const listGoals = rowEl && rowEl.children[5] ? splitEvents(rowEl.children[5].textContent).filter(isGoal).map(t => parseInt(t)) : [];
       if (listGoals.length > goals.length) goals = listGoals;
       const complete = curTotal === null || goals.length >= curTotal; // todos os golos do marcador já têm minuto?
-      const after = goals.filter(m => m >= p.min && (p.half === '2T' || m <= 45)).sort((a, b) => a - b);
+      const after = newGoalsAfter(goals, p.min, p.total0 ?? 0).filter(m => p.half === '2T' || m <= 45); // v3.21
       if (after.length) {
         updRow(p.key, p.uid, { res: 'S', golo_min: after[0] });
         if (p.alert) await tg(`✅ ⚽ ${p.label}\nGolo aos ${after[0]}' → aposta ganha`);
@@ -717,13 +726,26 @@ if (!r5mRan) {
   function addFinal(key, uid, x, extra = {}) {
     const sc = scOf(x.score); if (!sc) return;
     const l = GM_getValue(FIN_KEY, []);
-    l.push({ key, uid, id: x.id, half: x.half || '', t0: Date.now(), sc0: sc, last: sc, scPart: null, F: x.hcap < 0 ? 'H' : x.hcap > 0 ? 'A' : '', first: '', ...extra });
+    l.push({ key, uid, id: x.id, half: x.half || '', min: x.min, home: x.home, away: x.away, n0: Math.max(sc[0] + sc[1], x.n0 || 0), t0: Date.now(), sc0: sc, last: sc, scPart: null, F: x.hcap < 0 ? 'H' : x.hcap > 0 ? 'A' : '', first: '', ...extra });
     GM_setValue(FIN_KEY, l);
   }
-  function trackFinal() {
+  // v3.21: golos da página do jogo com a equipa que marcou (anulados ficam de fora)
+  async function pageGoalSides(id, home, away) {
+    const h = await pageGet('https://www.scoremer.com/pt/match_live/' + id);
+    const d = new DOMParser().parseFromString(h, 'text/html');
+    const t = (d.querySelector('main') || d.body).textContent.replace(/\s+/g, ' ');
+    const nm = v => String(v || '').toLowerCase().replace(/\s+/g, ' ').trim();
+    const H = nm(home).slice(0, 8), A = nm(away).slice(0, 8);
+    return splitEvents(t).filter(isGoal).map(e => {
+      const team = nm(e.split(' - ').slice(2).join(' - '));
+      return { m: parseInt(e), side: H && team.startsWith(H) && !(A && team.startsWith(A)) ? 'H' : A && team.startsWith(A) ? 'A' : '?' };
+    });
+  }
+  async function trackFinal() {
     const l = GM_getValue(FIN_KEY, []);
     if (!l.length) return;
     const keep = [];
+    let fetches = 0;
     for (const p of l) {
       const rowEl = document.querySelector('#r' + p.id);
       const age = (Date.now() - p.t0) / 60000;
@@ -746,7 +768,41 @@ if (!r5mRan) {
         }
         const cr = cards(rowEl.children); p.rH = cr.redH; p.rA = cr.redA;
       }
-      if (ft || (!rowEl && age > 130) || age > 240) {
+      if (ft && !p.ftAt) p.ftAt = Date.now();
+      const ftWait = p.ftAt && Date.now() - p.ftAt < 3 * 60000; // v3.21: espera 3 min depois do FT (VAR / página atrasada)
+      if (((ft && !ftWait) || (!rowEl && age > 130) || age > 240)) {
+        // v3.21: a página do jogo é a fonte final (a lista às vezes fica parada ou conta golos anulados)
+        let pg = null;
+        if (p.home && p.away) {
+          if (fetches >= 8 && age < 300) { keep.push(p); continue; }
+          try { fetches++; pg = await pageGoalSides(p.id, p.home, p.away); } catch (e) { if (age < 300) { keep.push(p); continue; } }
+          if (pg && pg.some(g => g.side === '?')) pg = null; // não percebi de que equipa é algum golo → fica a lista
+        }
+        if (pg) {
+          const side = s => !p.F ? (s === 'H' ? 'casa' : 'fora') : s === p.F ? 'fav' : 'azar';
+          const fin = [pg.filter(g => g.side === 'H').length, pg.filter(g => g.side === 'A').length];
+          const nw = newGoalsAfter(pg, p.min ?? 0, p.n0 ?? (p.sc0[0] + p.sc0[1]), g => g.m);
+          const nwPart = p.half === '1T' ? nw.filter(g => g.m <= 45) : nw;
+          const first = nw.length ? (nw.length > 1 && nw[1].m === nw[0].m && nw[1].side !== nw[0].side ? 'ambos' : side(nw[0].side)) : '';
+          const patch = { final: `${fin[0]}-${fin[1]}`, marcou: first, golos_depois_parte: nwPart.length, golos_depois_jogo: nw.length, verm_final_casa: p.rH ?? '', verm_final_fora: p.rA ?? '', fonte_final: 'página' };
+          const row = (GM_getValue(p.key, []) || []).find(r => r.uid === p.uid) || {};
+          if (p.key === STRAT_KEY) {
+            if (p.sId && p.sId !== 'S3') {
+              const base = p.sId === 'S5' ? nwPart : nw;
+              if (p.F) patch.res_fav = base.some(g => g.side === p.F) ? 'S' : 'N';
+              const res = base.length ? 'S' : 'N';
+              if (row.res && row.res !== res) { patch.res = res; patch.res_min = res === 'S' ? base[0].m : ''; patch.res_corrigido = 'página'; await tg(`⚠️ Correção ${p.sId} · ${p.home} ${fin[0]}-${fin[1]} ${p.away}\nNa página do jogo: ${res === 'S' ? 'houve golo aos ' + base[0].m + "' → ✅" : 'sem golo válido (anulado?) → ❌'}`); }
+            }
+          } else {
+            const res = nwPart.length ? 'S' : 'N';
+            if (row.res && row.res !== res) {
+              patch.res = res; patch.golo_min = res === 'S' ? nwPart[0].m : ''; patch.res_corrigido = 'página';
+              if (p.key === LOG_KEY) await tg(`⚠️ Correção alerta · ${p.home} ${fin[0]}-${fin[1]} ${p.away} (${p.half})\nNa página do jogo: ${res === 'S' ? 'houve golo aos ' + nwPart[0].m + "' → ✅" : 'sem golo válido (anulado?) → ❌'}`);
+            }
+          }
+          updRow(p.key, p.uid, patch);
+          continue;
+        }
         const tot = a => a[0] + a[1], t0 = tot(p.sc0);
         const part = p.half === '1T' ? (p.scPart || p.last) : p.last;
         const patch = { final: `${p.last[0]}-${p.last[1]}`, marcou: p.first, golos_depois_parte: tot(part) - t0, golos_depois_jogo: tot(p.last) - t0, verm_final_casa: p.rH ?? '', verm_final_fora: p.rA ?? '' };
@@ -887,7 +943,7 @@ if (!r5mRan) {
       await resolvePending();
       if (new Date().getHours() >= CFG.HOUR_FROM && new Date().getHours() < CFG.HOUR_TO) { try { await stratScan(lastList); } catch (e) { status('⚠️ estratégias: ' + e.message); } }
       try { await stratResolve(); } catch (e) { /* ignora */ }
-      try { trackFinal(); } catch (e) { /* ignora */ }
+      try { await trackFinal(); } catch (e) { /* ignora */ }
       { const _d = new Date(); if (_d.getHours() * 60 + _d.getMinutes() >= CFG.SUMMARY_HOUR * 60 + (CFG.SUMMARY_MIN || 0)) await sendSummary(false); }
       try { await ghDaily(); } catch (e) { /* ignora */ }
       errStreak = 0; errWarned = false;
