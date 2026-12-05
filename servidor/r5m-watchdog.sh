@@ -43,6 +43,11 @@ stop_session(){
   sleep 2
 }
 
+# 0) reinício preventivo diário (timer r5m-diario, 06:30): logout/login programado
+if [ "${1:-}" = "--diario" ]; then
+  log "reinício preventivo diário → LOGOUT/LOGIN do $USER_NAME"; record D; stop_session; start_session; exit 0
+fi
+
 # 1) sem sessão → abrir (logo após o arranque ou depois de um logout)
 if ! session_up; then
   # não abrir 2 vezes seguidas em menos de 3 min
@@ -68,8 +73,8 @@ PY
 [ "$DRY" = 1 ] && log "[DRY] último sinal de vida há ${age}s (limite ${STALE}s)"
 if [ "$age" -lt "$STALE" ]; then exit 0; fi   # tudo bem
 
-lastA=$(last_epoch A); lastB=$(last_epoch B); lastL=$(last_epoch L)
-lastAny=$(( lastA > lastB ? lastA : lastB )); lastAny=$(( lastAny > lastL ? lastAny : lastL ))
+lastA=$(last_epoch A); lastB=$(last_epoch B); lastL=$(last_epoch L); lastD=$(last_epoch D)
+lastAny=$(( lastA > lastB ? lastA : lastB )); lastAny=$(( lastAny > lastL ? lastAny : lastL )); lastAny=$(( lastAny > lastD ? lastAny : lastD ))
 if [ $((now - lastAny)) -lt "$WAIT_AFTER" ]; then log "sem sinal há ${age}s, ação recente — aguarda"; exit 0; fi
 
 # 3) logout/login já tentado nos últimos 30 min e continua parado → reinício

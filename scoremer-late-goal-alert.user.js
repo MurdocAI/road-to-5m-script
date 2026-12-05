@@ -3,7 +3,7 @@
 // @namespace    road-to-5m
 // @updateURL    https://raw.githubusercontent.com/MurdocAI/road-to-5m-script/main/scoremer-late-goal-alert.user.js
 // @downloadURL  https://raw.githubusercontent.com/MurdocAI/road-to-5m-script/main/scoremer-late-goal-alert.user.js
-// @version      3.23
+// @version      3.24
 // @description  Lê a lista live completa (lv.scoremer.com) a cada minuto; alerta Telegram quando um jogo cumpre as 3 regras. Atualiza-se sozinho a partir do GitHub.
 // @match        https://lv.scoremer.com/pt/
 // @match        https://lv.scoremer.com/pt/#*
@@ -27,7 +27,7 @@
 // De 15 em 15 min pergunta ao GitHub se há versão nova (não toca no Scoremer). Se houver, recarrega a página
 // UMA vez, num minuto em que nenhum jogo com |AH| >= 1 esteja nas janelas (30–38' / 76–85'), no máximo 45 min depois.
 const R5M_CORE_URL = 'https://raw.githubusercontent.com/MurdocAI/road-to-5m-script/main/core.js';
-const R5M_EMBED_VER = '3.23';
+const R5M_EMBED_VER = '3.24';
 const r5mVer = code => ((String(code || '').match(/^\/\/ CORE (\d+(?:\.\d+)*)/) || [])[1]) || '';
 const r5mCmp = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; };
 function r5mTg(text) {
@@ -90,7 +90,7 @@ setInterval(r5mMaybeReload, 60 * 1000);
 // =============================================================
 
 if (!r5mRan) {
-// ----- versão embutida (v3.23) -----
+// ----- versão embutida (v3.24) -----
 (function () {
   'use strict';
 
@@ -122,8 +122,8 @@ if (!r5mRan) {
     AUTO_FAV: true,         // marca o jogo como favorito no Scoremer (notificações de golo)
     WIN_1H: [32, 37],       // janela de alerta 1ª parte (minuto do jogo)
     WIN_2H: [77, 82],       // janela de alerta 2ª parte
-    HOUR_FROM: 8,           // corre das 8h…
-    HOUR_TO: 23,            // …até às 23h (hora do Mac); resultados continuam a ser seguidos depois
+    HOUR_FROM: 0,           // (v3.24) corre 24h por dia (antes 8h–23h) — decisão D8 do Manu, 05/12
+    HOUR_TO: 24,            // alertas, estratégias e recolha também de noite
     POLL_SEC: 60,
     SUMMARY_HOUR: 23,       // resumo diário no Telegram às 23:30
     SUMMARY_MIN: 30,
@@ -340,7 +340,7 @@ if (!r5mRan) {
   const badge = document.createElement('div');
   badge.style.cssText = 'position:fixed;bottom:10px;left:10px;z-index:99999;background:#222;color:#fff;font:12px/1.4 Arial;padding:6px 10px;border-radius:4px;opacity:.9;max-width:90vw';
   document.body.appendChild(badge);
-  const VER = 'v3.23 · sofridos ' + (CFG.CONCEDED_MODE === 'all' ? 'TODOS' : 'HA');
+  const VER = 'v3.24 · sofridos ' + (CFG.CONCEDED_MODE === 'all' ? 'TODOS' : 'HA');
   const status = t => { badge.textContent = `⚽ Alerta golo tardio (${VER}) — ` + t; };
 
   // ---------- Caixa para colar o token (só aparece se faltar) ----------
@@ -855,8 +855,8 @@ if (!r5mRan) {
     if (!GM_getValue('gh_token', '')) return;
     const d = new Date(), today = ymd(d), yest = ymd(new Date(d.getTime() - 864e5));
     // de manhã: reenvia o dia anterior (apanha resultados fechados depois das 23:35)
-    if (d.getHours() >= CFG.HOUR_FROM && GM_getValue('gh_yest', '') !== yest) { if (await pushDay(yest)) GM_setValue('gh_yest', yest); }
-    // de hora a hora (8h–23h): envia o dia de hoje, para se poder analisar a qualquer momento
+    if (d.getHours() >= 8 && GM_getValue('gh_yest', '') !== yest) { if (await pushDay(yest)) GM_setValue('gh_yest', yest); }
+    // de hora a hora (24h desde a v3.24): envia o dia de hoje, para se poder analisar a qualquer momento
     const hk = today + ' ' + d.getHours();
     if (d.getHours() >= CFG.HOUR_FROM && d.getHours() <= CFG.HOUR_TO && GM_getValue('gh_hour', '') !== hk) { if (await pushDay(today)) GM_setValue('gh_hour', hk); }
     // 23:35: envia o dia de hoje (a revisão corre às 23:45)
@@ -960,7 +960,7 @@ if (!r5mRan) {
       tg(`⚠️ O script esteve parado das ${hm(last)} às ${hm(nowMs)} (${Math.round((nowMs - last) / 60000)} min). Já voltou a funcionar.`);
     }
     const today = now().slice(0, 10);
-    if (inHours && GM_getValue('hello_date', '') !== today) { GM_setValue('hello_date', today); tg(`🟢 Script ativo (${VER}) — a vigiar jogos até às ${CFG.HOUR_TO}h.`); }
+    if (inHours && hr >= 8 && GM_getValue('hello_date', '') !== today) { GM_setValue('hello_date', today); tg(`🟢 Script ativo (${VER}) — a vigiar jogos ${CFG.HOUR_TO >= 24 && CFG.HOUR_FROM <= 0 ? '24h por dia' : 'até às ' + CFG.HOUR_TO + 'h'}.`); }
     const hc = GM_getValue('hc_url', '');
     if (hc && /^https:\/\/hc-ping\.com\//.test(hc) && !blockedNow()) GM_xmlhttpRequest({ method: 'GET', url: hc, onload: () => {}, onerror: () => {} });
   }

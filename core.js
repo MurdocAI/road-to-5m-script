@@ -1,4 +1,4 @@
-// CORE 3.23 — código principal (o carregador vai buscar este ficheiro; a 1.ª linha tem de ser '// CORE x.y')
+// CORE 3.24 — código principal (o carregador vai buscar este ficheiro; a 1.ª linha tem de ser '// CORE x.y')
 (function () {
   'use strict';
 
@@ -30,8 +30,8 @@
     AUTO_FAV: true,         // marca o jogo como favorito no Scoremer (notificações de golo)
     WIN_1H: [32, 37],       // janela de alerta 1ª parte (minuto do jogo)
     WIN_2H: [77, 82],       // janela de alerta 2ª parte
-    HOUR_FROM: 8,           // corre das 8h…
-    HOUR_TO: 23,            // …até às 23h (hora do Mac); resultados continuam a ser seguidos depois
+    HOUR_FROM: 0,           // (v3.24) corre 24h por dia (antes 8h–23h) — decisão D8 do Manu, 05/12
+    HOUR_TO: 24,            // alertas, estratégias e recolha também de noite
     POLL_SEC: 60,
     SUMMARY_HOUR: 23,       // resumo diário no Telegram às 23:30
     SUMMARY_MIN: 30,
@@ -248,7 +248,7 @@
   const badge = document.createElement('div');
   badge.style.cssText = 'position:fixed;bottom:10px;left:10px;z-index:99999;background:#222;color:#fff;font:12px/1.4 Arial;padding:6px 10px;border-radius:4px;opacity:.9;max-width:90vw';
   document.body.appendChild(badge);
-  const VER = 'v3.23 · sofridos ' + (CFG.CONCEDED_MODE === 'all' ? 'TODOS' : 'HA');
+  const VER = 'v3.24 · sofridos ' + (CFG.CONCEDED_MODE === 'all' ? 'TODOS' : 'HA');
   const status = t => { badge.textContent = `⚽ Alerta golo tardio (${VER}) — ` + t; };
 
   // ---------- Caixa para colar o token (só aparece se faltar) ----------
@@ -763,8 +763,8 @@
     if (!GM_getValue('gh_token', '')) return;
     const d = new Date(), today = ymd(d), yest = ymd(new Date(d.getTime() - 864e5));
     // de manhã: reenvia o dia anterior (apanha resultados fechados depois das 23:35)
-    if (d.getHours() >= CFG.HOUR_FROM && GM_getValue('gh_yest', '') !== yest) { if (await pushDay(yest)) GM_setValue('gh_yest', yest); }
-    // de hora a hora (8h–23h): envia o dia de hoje, para se poder analisar a qualquer momento
+    if (d.getHours() >= 8 && GM_getValue('gh_yest', '') !== yest) { if (await pushDay(yest)) GM_setValue('gh_yest', yest); }
+    // de hora a hora (24h desde a v3.24): envia o dia de hoje, para se poder analisar a qualquer momento
     const hk = today + ' ' + d.getHours();
     if (d.getHours() >= CFG.HOUR_FROM && d.getHours() <= CFG.HOUR_TO && GM_getValue('gh_hour', '') !== hk) { if (await pushDay(today)) GM_setValue('gh_hour', hk); }
     // 23:35: envia o dia de hoje (a revisão corre às 23:45)
@@ -868,7 +868,7 @@
       tg(`⚠️ O script esteve parado das ${hm(last)} às ${hm(nowMs)} (${Math.round((nowMs - last) / 60000)} min). Já voltou a funcionar.`);
     }
     const today = now().slice(0, 10);
-    if (inHours && GM_getValue('hello_date', '') !== today) { GM_setValue('hello_date', today); tg(`🟢 Script ativo (${VER}) — a vigiar jogos até às ${CFG.HOUR_TO}h.`); }
+    if (inHours && hr >= 8 && GM_getValue('hello_date', '') !== today) { GM_setValue('hello_date', today); tg(`🟢 Script ativo (${VER}) — a vigiar jogos ${CFG.HOUR_TO >= 24 && CFG.HOUR_FROM <= 0 ? '24h por dia' : 'até às ' + CFG.HOUR_TO + 'h'}.`); }
     const hc = GM_getValue('hc_url', '');
     if (hc && /^https:\/\/hc-ping\.com\//.test(hc) && !blockedNow()) GM_xmlhttpRequest({ method: 'GET', url: hc, onload: () => {}, onerror: () => {} });
   }

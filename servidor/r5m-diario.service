@@ -1,0 +1,6 @@
+[Unit]
+Description=Reinício preventivo diário da sessão do Scoremer (logout/login às 06:30)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/r5m-watchdog --diario
