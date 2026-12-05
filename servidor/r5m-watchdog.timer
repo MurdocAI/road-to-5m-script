@@ -1,0 +1,10 @@
+[Unit]
+Description=Corre o vigilante do Scoremer de 2 em 2 min
+
+[Timer]
+OnBootSec=90s
+OnUnitActiveSec=2min
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target
