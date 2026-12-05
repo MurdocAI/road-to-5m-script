@@ -1,4 +1,4 @@
-// CORE 3.23 — código principal (o carregador vai buscar este ficheiro; a 1.ª linha tem de ser '// CORE x.y')
+// CORE 3.22 — código principal (o carregador vai buscar este ficheiro; a 1.ª linha tem de ser '// CORE x.y')
 (function () {
   'use strict';
 
@@ -135,10 +135,13 @@
   const inStoppage = st => /^\d+'\s*\+/.test(st);
   // v3.21: golos anulados aparecem como "77' - 4.° Golo - Equipa(Disallowed Goal)" — não contam
   const isGoal = t => /^\d+(?:\+\d+)?' - (?:\d+\.° Golo|\d+º Gol\b)/.test(t) && !/anulad|disallowed|cancel/i.test(t);
-  // v3.23: golos NOVOS depois de um registo = os golos (por ordem) a seguir aos `known` que já existiam no registo.
-  // Conta-se por NÚMERO de golos e não pelo minuto: a página do jogo às vezes vai 1' à frente da lista
-  // (registo aos 77' com o golo dos 78' já no resultado) — antes esse golo contava como novo → falso ✅.
-  const newGoalsAfter = (list, regMin, known, get = g => g) => list.slice().sort((a, b) => get(a) - get(b)).slice(Math.max(0, known || 0));
+  // v3.21: golos NOVOS depois de um registo feito ao minuto regMin, quando já se conheciam known golos.
+  // Golos no mesmo minuto do registo que já estavam no resultado não contam (antes contavam → falso ✅).
+  const newGoalsAfter = (list, regMin, known, get = g => g) => {
+    const s = list.slice().sort((a, b) => get(a) - get(b));
+    const before = s.filter(g => get(g) < regMin).length, same = s.filter(g => get(g) === regMin);
+    return [...same.slice(Math.max(0, known - before)), ...s.filter(g => get(g) > regMin)];
+  };
   async function freshGoals(id) {
     const h = await pageGet('https://www.scoremer.com/pt/match_live/' + id);
     const d = new DOMParser().parseFromString(h, 'text/html');
@@ -248,7 +251,7 @@
   const badge = document.createElement('div');
   badge.style.cssText = 'position:fixed;bottom:10px;left:10px;z-index:99999;background:#222;color:#fff;font:12px/1.4 Arial;padding:6px 10px;border-radius:4px;opacity:.9;max-width:90vw';
   document.body.appendChild(badge);
-  const VER = 'v3.23 · sofridos ' + (CFG.CONCEDED_MODE === 'all' ? 'TODOS' : 'HA');
+  const VER = 'v3.22 · sofridos ' + (CFG.CONCEDED_MODE === 'all' ? 'TODOS' : 'HA');
   const status = t => { badge.textContent = `⚽ Alerta golo tardio (${VER}) — ` + t; };
 
   // ---------- Caixa para colar o token (só aparece se faltar) ----------
@@ -705,7 +708,6 @@
             }
           } else {
             const res = nwPart.length ? 'S' : 'N';
-            if (row.res === 'S' && res === 'S' && (row.golo_min === '' || row.golo_min == null)) patch.golo_min = nwPart[0].m; // v3.23: completa o minuto que faltava
             if (row.res && row.res !== res) {
               patch.res = res; patch.golo_min = res === 'S' ? nwPart[0].m : ''; patch.res_corrigido = 'página';
               if (p.key === LOG_KEY) await tg(`⚠️ Correção alerta · ${p.home} ${fin[0]}-${fin[1]} ${p.away} (${p.half})\nNa página do jogo: ${res === 'S' ? 'houve golo aos ' + nwPart[0].m + "' → ✅" : 'sem golo válido (anulado?) → ❌'}`);
