@@ -3,7 +3,7 @@
 // @namespace    road-to-5m
 // @updateURL    https://raw.githubusercontent.com/MurdocAI/road-to-5m-script/main/scoremer-late-goal-alert.user.js
 // @downloadURL  https://raw.githubusercontent.com/MurdocAI/road-to-5m-script/main/scoremer-late-goal-alert.user.js
-// @version      3.22
+// @version      3.23
 // @description  Lê a lista live completa (lv.scoremer.com) a cada minuto; alerta Telegram quando um jogo cumpre as 3 regras. Atualiza-se sozinho a partir do GitHub.
 // @match        https://lv.scoremer.com/pt/
 // @match        https://lv.scoremer.com/pt/#*
@@ -27,7 +27,7 @@
 // De 15 em 15 min pergunta ao GitHub se há versão nova (não toca no Scoremer). Se houver, recarrega a página
 // UMA vez, num minuto em que nenhum jogo com |AH| >= 1 esteja nas janelas (30–38' / 76–85'), no máximo 45 min depois.
 const R5M_CORE_URL = 'https://raw.githubusercontent.com/MurdocAI/road-to-5m-script/main/core.js';
-const R5M_EMBED_VER = '3.22';
+const R5M_EMBED_VER = '3.23';
 const r5mVer = code => ((String(code || '').match(/^\/\/ CORE (\d+(?:\.\d+)*)/) || [])[1]) || '';
 const r5mCmp = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; };
 function r5mTg(text) {
@@ -90,7 +90,7 @@ setInterval(r5mMaybeReload, 60 * 1000);
 // =============================================================
 
 if (!r5mRan) {
-// ----- versão embutida (v3.22) -----
+// ----- versão embutida (v3.23) -----
 (function () {
   'use strict';
 
@@ -227,13 +227,10 @@ if (!r5mRan) {
   const inStoppage = st => /^\d+'\s*\+/.test(st);
   // v3.21: golos anulados aparecem como "77' - 4.° Golo - Equipa(Disallowed Goal)" — não contam
   const isGoal = t => /^\d+(?:\+\d+)?' - (?:\d+\.° Golo|\d+º Gol\b)/.test(t) && !/anulad|disallowed|cancel/i.test(t);
-  // v3.21: golos NOVOS depois de um registo feito ao minuto regMin, quando já se conheciam known golos.
-  // Golos no mesmo minuto do registo que já estavam no resultado não contam (antes contavam → falso ✅).
-  const newGoalsAfter = (list, regMin, known, get = g => g) => {
-    const s = list.slice().sort((a, b) => get(a) - get(b));
-    const before = s.filter(g => get(g) < regMin).length, same = s.filter(g => get(g) === regMin);
-    return [...same.slice(Math.max(0, known - before)), ...s.filter(g => get(g) > regMin)];
-  };
+  // v3.23: golos NOVOS depois de um registo = os golos (por ordem) a seguir aos `known` que já existiam no registo.
+  // Conta-se por NÚMERO de golos e não pelo minuto: a página do jogo às vezes vai 1' à frente da lista
+  // (registo aos 77' com o golo dos 78' já no resultado) — antes esse golo contava como novo → falso ✅.
+  const newGoalsAfter = (list, regMin, known, get = g => g) => list.slice().sort((a, b) => get(a) - get(b)).slice(Math.max(0, known || 0));
   async function freshGoals(id) {
     const h = await pageGet('https://www.scoremer.com/pt/match_live/' + id);
     const d = new DOMParser().parseFromString(h, 'text/html');
@@ -343,7 +340,7 @@ if (!r5mRan) {
   const badge = document.createElement('div');
   badge.style.cssText = 'position:fixed;bottom:10px;left:10px;z-index:99999;background:#222;color:#fff;font:12px/1.4 Arial;padding:6px 10px;border-radius:4px;opacity:.9;max-width:90vw';
   document.body.appendChild(badge);
-  const VER = 'v3.22 · sofridos ' + (CFG.CONCEDED_MODE === 'all' ? 'TODOS' : 'HA');
+  const VER = 'v3.23 · sofridos ' + (CFG.CONCEDED_MODE === 'all' ? 'TODOS' : 'HA');
   const status = t => { badge.textContent = `⚽ Alerta golo tardio (${VER}) — ` + t; };
 
   // ---------- Caixa para colar o token (só aparece se faltar) ----------
@@ -800,6 +797,7 @@ if (!r5mRan) {
             }
           } else {
             const res = nwPart.length ? 'S' : 'N';
+            if (row.res === 'S' && res === 'S' && (row.golo_min === '' || row.golo_min == null)) patch.golo_min = nwPart[0].m; // v3.23: completa o minuto que faltava
             if (row.res && row.res !== res) {
               patch.res = res; patch.golo_min = res === 'S' ? nwPart[0].m : ''; patch.res_corrigido = 'página';
               if (p.key === LOG_KEY) await tg(`⚠️ Correção alerta · ${p.home} ${fin[0]}-${fin[1]} ${p.away} (${p.half})\nNa página do jogo: ${res === 'S' ? 'houve golo aos ' + nwPart[0].m + "' → ✅" : 'sem golo válido (anulado?) → ❌'}`);
