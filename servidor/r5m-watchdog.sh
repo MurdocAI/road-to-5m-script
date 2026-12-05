@@ -25,7 +25,7 @@ run(){ if [ "$DRY" = 1 ]; then log "[DRY] $*"; else "$@"; fi; }
 
 session_up(){ pgrep -u "$USER_NAME" -x xfce4-session >/dev/null; }
 start_session(){
-  run bash -c "xrdp-sesrun -F 0 -g 1440x900 $USER_NAME < $DIR/manu_pw"
+  run bash -c "xrdp-sesrun -F 0 -g 1440x900 -b 24 $USER_NAME < $DIR/manu_pw"
 }
 stop_session(){
   run pkill -TERM -u "$USER_NAME" -x xfce4-session
