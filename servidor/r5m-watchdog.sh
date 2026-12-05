@@ -17,6 +17,13 @@ DIR=/root/.r5m; STATE=/var/lib/r5m; ACT=$STATE/actions.log
 DRY="${R5M_DRY:-0}"   # R5M_DRY=1 → só diz o que faria
 mkdir -p "$STATE"; touch "$ACT"
 log(){ echo "r5m-watchdog: $*"; logger -t r5m-watchdog -- "$*" 2>/dev/null || true; }
+# aviso no Telegram (opcional): /root/.r5m/tg_token e /root/.r5m/tg_chat
+tg(){
+  [ -s "$DIR/tg_token" ] && [ -s "$DIR/tg_chat" ] || return 0
+  [ "$DRY" = 1 ] && { log "[DRY] Telegram: $*"; return 0; }
+  curl -s -m 15 -o /dev/null "https://api.telegram.org/bot$(tr -d ' \n' < "$DIR/tg_token")/sendMessage" \
+    --data-urlencode "chat_id=$(tr -d ' \n' < "$DIR/tg_chat")" --data-urlencode "text=[servidor] 🛠 Vigilante: $*" || true
+}
 now=$(date +%s)
 count(){ awk -v t=$((now-WIN)) -v k="$1" '$1>=t && $2==k' "$ACT" | wc -l; }
 last_epoch(){ awk -v k="$1" '$2==k{e=$1} END{print e+0}' "$ACT"; }
@@ -40,7 +47,7 @@ stop_session(){
 if ! session_up; then
   # não abrir 2 vezes seguidas em menos de 3 min
   if [ $((now - $(last_epoch L))) -lt 180 ]; then log "sem sessão, abertura recente — aguarda"; exit 0; fi
-  log "sem sessão do $USER_NAME → abre sessão (login)"; record L; start_session; exit 0
+  log "sem sessão do $USER_NAME → abre sessão (login)"; record L; tg "não havia sessão aberta no servidor → abri uma (login automático). O Chrome arranca sozinho no Scoremer."; start_session; exit 0
 fi
 
 # 2) idade do último sinal de vida (Healthchecks, chave só de leitura)
@@ -67,9 +74,10 @@ if [ $((now - lastAny)) -lt "$WAIT_AFTER" ]; then log "sem sinal há ${age}s, a�
 
 # 3) logout/login já tentado nos últimos 30 min e continua parado → reinício
 if [ $((now - lastA)) -lt 1800 ] && [ "$(count B)" -lt "$MAX_B" ]; then
-  log "sem sinal há ${age}s depois de logout/login → REINICIA o servidor"; record B; run systemctl reboot; exit 0
+  log "sem sinal há ${age}s depois de logout/login → REINICIA o servidor"; record B; tg "script sem sinal de vida há $((age/60)) min, mesmo depois do logout/login → vou REINICIAR o servidor."; run systemctl reboot; exit 0
 fi
 if [ "$(count A)" -lt "$MAX_A" ]; then
-  log "sem sinal há ${age}s → LOGOUT/LOGIN do $USER_NAME"; record A; stop_session; start_session; exit 0
+  log "sem sinal há ${age}s → LOGOUT/LOGIN do $USER_NAME"; record A; tg "script sem sinal de vida há $((age/60)) min → fiz logout/login automático da sessão."; stop_session; start_session; exit 0
 fi
 log "sem sinal há ${age}s, limites atingidos (${MAX_A} logouts / ${MAX_B} reinício em 6 h) — só regista"
+if [ $((now - $(last_epoch X))) -gt 3600 ]; then record X; tg "⚠️ script continua parado ($((age/60)) min) e já usei os limites (${MAX_A} logouts + ${MAX_B} reinício em 6 h). Precisa de ti."; fi
