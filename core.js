@@ -1,4 +1,4 @@
-// CORE 3.24 — código principal (o carregador vai buscar este ficheiro; a 1.ª linha tem de ser '// CORE x.y')
+// CORE 3.25 — código principal (o carregador vai buscar este ficheiro; a 1.ª linha tem de ser '// CORE x.y')
 (function () {
   'use strict';
 
@@ -248,7 +248,7 @@
   const badge = document.createElement('div');
   badge.style.cssText = 'position:fixed;bottom:10px;left:10px;z-index:99999;background:#222;color:#fff;font:12px/1.4 Arial;padding:6px 10px;border-radius:4px;opacity:.9;max-width:90vw';
   document.body.appendChild(badge);
-  const VER = 'v3.24 · sofridos ' + (CFG.CONCEDED_MODE === 'all' ? 'TODOS' : 'HA');
+  const VER = 'v3.25 · sofridos ' + (CFG.CONCEDED_MODE === 'all' ? 'TODOS' : 'HA');
   const status = t => { badge.textContent = `⚽ Alerta golo tardio (${VER}) — ` + t; };
 
   // ---------- Caixa para colar o token (só aparece se faltar) ----------
@@ -870,7 +870,9 @@
     const today = now().slice(0, 10);
     if (inHours && hr >= 8 && GM_getValue('hello_date', '') !== today) { GM_setValue('hello_date', today); tg(`🟢 Script ativo (${VER}) — a vigiar jogos ${CFG.HOUR_TO >= 24 && CFG.HOUR_FROM <= 0 ? '24h por dia' : 'até às ' + CFG.HOUR_TO + 'h'}.`); }
     const hc = GM_getValue('hc_url', '');
-    if (hc && /^https:\/\/hc-ping\.com\//.test(hc) && !blockedNow()) GM_xmlhttpRequest({ method: 'GET', url: hc, onload: () => {}, onerror: () => {} });
+    // v3.25: o sinal de vida continua mesmo com a página bloqueada (Cloudflare/site em baixo) — assim o vigilante só reage
+    // quando o script morre de verdade; o bloqueio é avisado no Telegram pelo pageWatch (reiniciar não resolve a verificação)
+    if (hc && /^https:\/\/hc-ping\.com\//.test(hc)) GM_xmlhttpRequest({ method: 'GET', url: hc, onload: () => {}, onerror: () => {} });
   }
 
   async function loop() {

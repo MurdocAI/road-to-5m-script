@@ -3,7 +3,7 @@
 // @namespace    road-to-5m
 // @updateURL    https://raw.githubusercontent.com/MurdocAI/road-to-5m-script/main/scoremer-late-goal-alert.user.js
 // @downloadURL  https://raw.githubusercontent.com/MurdocAI/road-to-5m-script/main/scoremer-late-goal-alert.user.js
-// @version      3.24
+// @version      3.25
 // @description  Lê a lista live completa (lv.scoremer.com) a cada minuto; alerta Telegram quando um jogo cumpre as 3 regras. Atualiza-se sozinho a partir do GitHub.
 // @match        https://lv.scoremer.com/pt/
 // @match        https://lv.scoremer.com/pt/#*
@@ -27,7 +27,7 @@
 // De 15 em 15 min pergunta ao GitHub se há versão nova (não toca no Scoremer). Se houver, recarrega a página
 // UMA vez, num minuto em que nenhum jogo com |AH| >= 1 esteja nas janelas (30–38' / 76–85'), no máximo 45 min depois.
 const R5M_CORE_URL = 'https://raw.githubusercontent.com/MurdocAI/road-to-5m-script/main/core.js';
-const R5M_EMBED_VER = '3.24';
+const R5M_EMBED_VER = '3.25';
 const r5mVer = code => ((String(code || '').match(/^\/\/ CORE (\d+(?:\.\d+)*)/) || [])[1]) || '';
 const r5mCmp = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; };
 function r5mTg(text) {
@@ -90,7 +90,7 @@ setInterval(r5mMaybeReload, 60 * 1000);
 // =============================================================
 
 if (!r5mRan) {
-// ----- versão embutida (v3.24) -----
+// ----- versão embutida (v3.25) -----
 (function () {
   'use strict';
 
@@ -340,7 +340,7 @@ if (!r5mRan) {
   const badge = document.createElement('div');
   badge.style.cssText = 'position:fixed;bottom:10px;left:10px;z-index:99999;background:#222;color:#fff;font:12px/1.4 Arial;padding:6px 10px;border-radius:4px;opacity:.9;max-width:90vw';
   document.body.appendChild(badge);
-  const VER = 'v3.24 · sofridos ' + (CFG.CONCEDED_MODE === 'all' ? 'TODOS' : 'HA');
+  const VER = 'v3.25 · sofridos ' + (CFG.CONCEDED_MODE === 'all' ? 'TODOS' : 'HA');
   const status = t => { badge.textContent = `⚽ Alerta golo tardio (${VER}) — ` + t; };
 
   // ---------- Caixa para colar o token (só aparece se faltar) ----------
@@ -962,7 +962,9 @@ if (!r5mRan) {
     const today = now().slice(0, 10);
     if (inHours && hr >= 8 && GM_getValue('hello_date', '') !== today) { GM_setValue('hello_date', today); tg(`🟢 Script ativo (${VER}) — a vigiar jogos ${CFG.HOUR_TO >= 24 && CFG.HOUR_FROM <= 0 ? '24h por dia' : 'até às ' + CFG.HOUR_TO + 'h'}.`); }
     const hc = GM_getValue('hc_url', '');
-    if (hc && /^https:\/\/hc-ping\.com\//.test(hc) && !blockedNow()) GM_xmlhttpRequest({ method: 'GET', url: hc, onload: () => {}, onerror: () => {} });
+    // v3.25: o sinal de vida continua mesmo com a página bloqueada (Cloudflare/site em baixo) — assim o vigilante só reage
+    // quando o script morre de verdade; o bloqueio é avisado no Telegram pelo pageWatch (reiniciar não resolve a verificação)
+    if (hc && /^https:\/\/hc-ping\.com\//.test(hc)) GM_xmlhttpRequest({ method: 'GET', url: hc, onload: () => {}, onerror: () => {} });
   }
 
   async function loop() {
