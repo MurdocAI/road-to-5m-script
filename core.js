@@ -1,4 +1,4 @@
-// CORE 3.25 — código principal (o carregador vai buscar este ficheiro; a 1.ª linha tem de ser '// CORE x.y')
+// CORE 3.26 — código principal (o carregador vai buscar este ficheiro; a 1.ª linha tem de ser '// CORE x.y')
 (function () {
   'use strict';
 
@@ -120,12 +120,23 @@
   }
 
   // pedido feito pela própria página (leva os cookies da Cloudflare); se falhar, tenta via Tampermonkey
+  // v3.26: a verificação da Cloudflare pode vir com HTTP 200 → reconhecida pelo título / cf_chl_opt e tratada como falha
+  // (antes o HTML da verificação era lido como uma página sem golos). Falhas guardadas para o aviso no Telegram (pageWatch).
+  const isChallengeHtml = h => /<title>\s*(Just a moment|Um momento)/i.test(h) || /cf_chl_opt/.test(h);
+  function pgFail() { const t = Date.now(); if (!GM_getValue('pg_fail_since', 0)) GM_setValue('pg_fail_since', t); GM_setValue('pg_fail_last', t); }
   async function pageGet(url) {
+    let h = null;
     try {
       const r = await unsafeWindow.fetch(url + (url.includes('?') ? '&' : '?') + '_=' + Date.now(), { credentials: 'include', cache: 'no-store' });
       if (!r.ok) throw new Error('HTTP ' + r.status);
-      return await r.text();
-    } catch (e) { return gmGet(url); }
+      h = await r.text();
+      if (isChallengeHtml(h)) throw new Error('Cloudflare');
+    } catch (e) {
+      try { h = await gmGet(url); } catch (e2) { pgFail(); throw new Error('página do jogo bloqueada (' + e2.message + ')'); }
+      if (isChallengeHtml(h)) { pgFail(); throw new Error('página do jogo com verificação Cloudflare'); }
+    }
+    GM_setValue('pg_fail_since', 0);
+    return h;
   }
 
   // ---------- Golos ATUALIZADOS (página do jogo, não a lista) ----------
@@ -248,7 +259,7 @@
   const badge = document.createElement('div');
   badge.style.cssText = 'position:fixed;bottom:10px;left:10px;z-index:99999;background:#222;color:#fff;font:12px/1.4 Arial;padding:6px 10px;border-radius:4px;opacity:.9;max-width:90vw';
   document.body.appendChild(badge);
-  const VER = 'v3.25 · sofridos ' + (CFG.CONCEDED_MODE === 'all' ? 'TODOS' : 'HA');
+  const VER = 'v3.26 · sofridos ' + (CFG.CONCEDED_MODE === 'all' ? 'TODOS' : 'HA');
   const status = t => { badge.textContent = `⚽ Alerta golo tardio (${VER}) — ` + t; };
 
   // ---------- Caixa para colar o token (só aparece se faltar) ----------
@@ -457,13 +468,24 @@
         ? (!rowEl || /^(HT|Int|FT)/i.test(st) || !!p.sawHT || (curMin !== null && curMin >= 55 && !inStoppage(st)) || ageMin > 75)
         : (!rowEl || /^FT/i.test(st) || ageMin > 50);
       const ambiguous = p.half === '1T' && increased && curMin !== null && curMin >= 46; // golo pode ter sido já na 2ª parte
+      // v3.26: guarda o que a LISTA mostrou até ao fim da parte (para fechar sem a página do jogo, se estiver bloqueada)
+      if (increased && !p.listEnd) p.everUp = true;
+      if (rowEl && (p.half === '1T' ? (/^(HT|Int|FT)/i.test(st) || (curMin !== null && curMin >= 55 && !inStoppage(st))) : /^FT/i.test(st))) p.listEnd = true;
       if (increased && !ambiguous && !p.alert) { updRow(p.key, p.uid, { res: 'S', golo_min: curMin ?? '' }); continue; }
       if (!increased && !halfOver) { keep.push(p); continue; }
       // confirma na página do jogo (minuto exato) — alertas, casos ambíguos e fechos
       if (fetches >= 15) { keep.push(p); continue; }
       fetches++;
       let goals;
-      try { goals = (await freshGoals(p.id)).goals; } catch (e) { keep.push(p); continue; }
+      try { goals = (await freshGoals(p.id)).goals; } catch (e) {
+        // v3.26: página do jogo indisponível — se a lista acompanhou a parte até ao fim sem o marcador subir e já passaram
+        // 2,5 h, fecha N pela lista (um golo anulado nunca faz subir o marcador). Antes ficava à espera sem limite → res vazio.
+        if (p.listEnd && !p.everUp && ageMin > 150) {
+          updRow(p.key, p.uid, { res: 'N', golo_min: '', res_fonte: 'lista' });
+          if (p.alert) await tg(`❌ ⚽ ${p.label}\nSem golo (marcador da lista; página do jogo indisponível) → aposta perde`);
+        } else keep.push(p);
+        continue;
+      }
       // v3.13: a lista ao vivo atualiza mais depressa do que a página do jogo — usa a fonte com mais golos
       const listGoals = rowEl && rowEl.children[5] ? splitEvents(rowEl.children[5].textContent).filter(isGoal).map(t => parseInt(t)) : [];
       if (listGoals.length > goals.length) goals = listGoals;
@@ -849,6 +871,13 @@
       tg(`⚠️ Scoremer bloqueado (${isChallenge() ? 'verificação Cloudflare' : 'sem lista de jogos'}) há mais de ${CFG.CF_WARN_MIN} min — liga-te pela Windows App e marca "Verify you are human".`);
     }
     if (ok && GM_getValue('pw_warned', false)) { GM_setValue('pw_warned', false); tg('✅ Scoremer de volta — a vigiar jogos.'); }
+    // v3.26: lista OK mas as PÁGINAS DOS JOGOS bloqueadas (Cloudflare) → recolha/alertas parados (11/12, pedido 15)
+    const pgSince = GM_getValue('pg_fail_since', 0), pgLast = GM_getValue('pg_fail_last', 0);
+    if (ok && pgSince && nowMs - pgSince > CFG.CF_WARN_MIN * 60000 && nowMs - pgLast < 5 * 60000 && !GM_getValue('pg_warned', false)) {
+      GM_setValue('pg_warned', true);
+      tg(`⚠️ Páginas dos jogos bloqueadas (verificação Cloudflare) há mais de ${CFG.CF_WARN_MIN} min — recolha e alertas parados (as estratégias continuam). Liga-te pela Windows App, abre um jogo no Scoremer e marca "Verify you are human".`);
+    }
+    if (!pgSince && GM_getValue('pg_warned', false)) { GM_setValue('pg_warned', false); tg('✅ Páginas dos jogos de volta — recolha e alertas a funcionar.'); }
     // lista parada: só recarrega se há jogos ao vivo e os minutos não mudam há STALE_RELOAD_MIN min (máx. 1 vez a cada 10 min)
     const sig = liveRows.slice(0, 40).map(r => r.id + r.children[1].textContent.trim()).join('|');
     if (sig !== GM_getValue('pw_sig', '')) { GM_setValue('pw_sig', sig); GM_setValue('pw_change', nowMs); }
