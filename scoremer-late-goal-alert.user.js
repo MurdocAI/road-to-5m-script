@@ -3,7 +3,7 @@
 // @namespace    road-to-5m
 // @updateURL    https://raw.githubusercontent.com/MurdocAI/road-to-5m-script/main/scoremer-late-goal-alert.user.js
 // @downloadURL  https://raw.githubusercontent.com/MurdocAI/road-to-5m-script/main/scoremer-late-goal-alert.user.js
-// @version      3.27
+// @version      3.28
 // @description  Lê a lista live completa (lv.scoremer.com) a cada minuto; alerta Telegram quando um jogo cumpre as 3 regras. Atualiza-se sozinho a partir do GitHub.
 // @match        https://lv.scoremer.com/pt/
 // @match        https://lv.scoremer.com/pt/#*
@@ -27,7 +27,7 @@
 // De 15 em 15 min pergunta ao GitHub se há versão nova (não toca no Scoremer). Se houver, recarrega a página
 // UMA vez, num minuto em que nenhum jogo com |AH| >= 1 esteja nas janelas (30–38' / 76–85'), no máximo 45 min depois.
 const R5M_CORE_URL = 'https://raw.githubusercontent.com/MurdocAI/road-to-5m-script/main/core.js';
-const R5M_EMBED_VER = '3.27';
+const R5M_EMBED_VER = '3.28';
 const r5mVer = code => ((String(code || '').match(/^\/\/ CORE (\d+(?:\.\d+)*)/) || [])[1]) || '';
 const r5mCmp = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; };
 function r5mTg(text) {
@@ -90,7 +90,7 @@ setInterval(r5mMaybeReload, 60 * 1000);
 // =============================================================
 
 if (!r5mRan) {
-// ----- versão embutida (v3.27) -----
+// ----- versão embutida (v3.28) -----
 (function () {
   'use strict';
 
@@ -369,7 +369,7 @@ if (!r5mRan) {
   const badge = document.createElement('div');
   badge.style.cssText = 'position:fixed;bottom:10px;left:10px;z-index:99999;background:#222;color:#fff;font:12px/1.4 Arial;padding:6px 10px;border-radius:4px;opacity:.9;max-width:90vw';
   document.body.appendChild(badge);
-  const VER = 'v3.27 · sofridos ' + (CFG.CONCEDED_MODE === 'all' ? 'TODOS' : 'HA');
+  const VER = 'v3.28 · sofridos ' + (CFG.CONCEDED_MODE === 'all' ? 'TODOS' : 'HA');
   const status = t => { badge.textContent = `⚽ Alerta golo tardio (${VER}) — ` + t; };
 
   // ---------- Caixa para colar o token (só aparece se faltar) ----------
@@ -430,6 +430,18 @@ if (!r5mRan) {
   const totalOf = sc => String(sc).split('-').reduce((a, b) => a + (parseInt(b) || 0), 0);
 
   // Contexto "de campo": favorito, estado do jogo, quem está a atacar, histórico de cada lado
+  // v3.28: COBERTURA (só contagem, nenhum pedido novo ao Scoremer) — cada jogo |AH| ≥ COLLECT_HCAP_MIN que entra na janela
+  // fica com 1 linha: registado (reg 'S') ou não, com o último motivo. Vai nos dados (`cobertura`) para a revisão medir a % por hora.
+  const COV_KEY = 'cov_log';
+  function covSet(x, patch) {
+    const l = GM_getValue(COV_KEY, []);
+    const k = x.id + x.half;
+    let r = l.find(e => e.k === k);
+    if (!r) { r = { k, t: now(), id: x.id, half: x.half, lg: x.lg, home: x.home, away: x.away, hcap: x.hcap, reg: 'N', motivo: 'ainda não lido' }; l.push(r); }
+    if (r.reg !== 'S') Object.assign(r, patch);
+    const lim = Date.now() - 4 * 864e5;
+    GM_setValue(COV_KEY, l.filter(e => new Date(e.t.replace(' ', 'T')).getTime() > lim));
+  }
   const readAt = {}; // v3.27: última leitura da página por jogo+parte
   async function features(x) {
     const fg = await freshGoals(x.id);
@@ -500,6 +512,7 @@ if (!r5mRan) {
     for (const x of inWinList) {
       const isCand = Math.abs(x.hcap) >= CFG.HCAP_MIN && !sent[x.id + x.half];
       const wantCol = CFG.COLLECT && Math.abs(x.hcap) >= CFG.COLLECT_HCAP_MIN && !sent['C' + x.id + x.half];
+      if (wantCol) covSet(x, {}); // v3.28: conta o jogo (sem pedidos)
       if (!isCand && !wantCol) continue;
       // candidato com golo recente: espera pelo minuto seguinte (só recolhe se estiver a sair da janela)
       if (isCand && !wantCol && x.last !== null && x.min - x.last < x.gap) continue;
@@ -509,11 +522,12 @@ if (!r5mRan) {
       if (Date.now() - (readAt[rk] || 0) < 3 * 60000) continue;
       readAt[rk] = Date.now();
       let F;
-      try { F = await features(x); } catch (e) { statErr = 'eventos: ' + e.message; continue; }
+      try { F = await features(x); } catch (e) { statErr = 'eventos: ' + e.message; if (wantCol) covSet(x, { motivo: e.message.slice(0, 80) }); continue; }
       const { f, g, pr, c } = F;
 
       // --- recolha geral (sem alerta) ---
-      if (wantCol && g.length >= x.total && onceKey('C' + x.id + x.half)) { col++; logRow(COL_KEY, x, f, false); }
+      if (wantCol && g.length >= x.total && onceKey('C' + x.id + x.half)) { col++; logRow(COL_KEY, x, f, false); covSet(x, { reg: 'S', motivo: '' }); }
+      else if (wantCol && g.length < x.total) covSet(x, { motivo: 'golo ainda sem minuto na página' });
 
       if (!isCand) { await sleep(250); continue; }
       // --- regras do alerta ---
@@ -884,7 +898,9 @@ if (!r5mRan) {
       date, device: DEVICE(), ver: VER, exported: now(),
       cfg: { ...CFG, TELEGRAM_TOKEN: undefined, TELEGRAM_CHAT_ID: undefined },
       alertas: getLog().filter(f), quase: getNear().filter(f),
-      recolha: GM_getValue('col_log', []).filter(f), estrategias: GM_getValue('strat_log', []).filter(f)
+      recolha: GM_getValue('col_log', []).filter(f), estrategias: GM_getValue('strat_log', []).filter(f),
+      cobertura: GM_getValue(COV_KEY, []).filter(f).map(({ k, ...r }) => r), // v3.28
+      lista_ok: Object.fromEntries(Object.entries(GM_getValue('cov_scan', {})).filter(([h]) => h.startsWith(date))) // v3.28: por hora [min. com lista OK, min. vigiados]
     };
   }
   async function pushDay(date) {
@@ -960,6 +976,9 @@ if (!r5mRan) {
     const rowsEl = [...document.querySelectorAll('tr[id^="r"]')];
     const liveRows = rowsEl.filter(r => r.children[1] && /^\d+(?:\+\d+)?'/.test(r.children[1].textContent.trim()));
     const ok = !isChallenge() && rowsEl.length > 0;
+    // v3.28: por hora, quantos minutos a lista estava legível (só contagem)
+    try { const hk = now().slice(0, 13), cs = GM_getValue('cov_scan', {}); const v = cs[hk] || [0, 0]; v[1]++; if (ok) v[0]++; cs[hk] = v;
+      const keys = Object.keys(cs).sort(); while (keys.length > 120) delete cs[keys.shift()]; GM_setValue('cov_scan', cs); } catch (e) { /* ignora */ }
     if (ok) GM_setValue('pw_ok', nowMs);
     // v3.22: Scoremer em baixo → recarrega com intervalos crescentes (3, 5, 10, 15, 15… min + 0–60 s ao acaso)
     if (!ok && isOriginError()) {
