@@ -1,4 +1,4 @@
-// CORE 3.26 — código principal (o carregador vai buscar este ficheiro; a 1.ª linha tem de ser '// CORE x.y')
+// CORE 3.27 — código principal (o carregador vai buscar este ficheiro; a 1.ª linha tem de ser '// CORE x.y')
 (function () {
   'use strict';
 
@@ -124,15 +124,24 @@
   // (antes o HTML da verificação era lido como uma página sem golos). Falhas guardadas para o aviso no Telegram (pageWatch).
   const isChallengeHtml = h => /<title>\s*(Just a moment|Um momento)/i.test(h) || /cf_chl_opt/.test(h);
   function pgFail() { const t = Date.now(); if (!GM_getValue('pg_fail_since', 0)) GM_setValue('pg_fail_since', t); GM_setValue('pg_fail_last', t); }
+  // v3.27: com HTTP 403 (servidor do Scoremer a recusar o nosso endereço) pára de pedir páginas de jogos durante 60 min
+  // e depois faz 1 pedido de teste — insistir todos os minutos pode manter o bloqueio vivo (12/12)
+  const PG_PAUSE_MIN = 60;
   async function pageGet(url) {
+    if (Date.now() < GM_getValue('pg_block_until', 0)) { pgFail(); throw new Error('páginas de jogo em pausa (403) até ' + new Date(GM_getValue('pg_block_until', 0)).toTimeString().slice(0, 5)); }
     let h = null;
     try {
       const r = await unsafeWindow.fetch(url + (url.includes('?') ? '&' : '?') + '_=' + Date.now(), { credentials: 'include', cache: 'no-store' });
+      if (r.status === 403) { GM_setValue('pg_block_until', Date.now() + PG_PAUSE_MIN * 60000); pgFail(); throw Object.assign(new Error('página do jogo bloqueada (HTTP 403) — pausa de ' + PG_PAUSE_MIN + ' min'), { fatal: true }); }
       if (!r.ok) throw new Error('HTTP ' + r.status);
       h = await r.text();
       if (isChallengeHtml(h)) throw new Error('Cloudflare');
     } catch (e) {
-      try { h = await gmGet(url); } catch (e2) { pgFail(); throw new Error('página do jogo bloqueada (' + e2.message + ')'); }
+      if (e.fatal) throw e;
+      try { h = await gmGet(url); } catch (e2) {
+        if (/403/.test(e2.message)) GM_setValue('pg_block_until', Date.now() + PG_PAUSE_MIN * 60000);
+        pgFail(); throw new Error('página do jogo bloqueada (' + e2.message + ')');
+      }
       if (isChallengeHtml(h)) { pgFail(); throw new Error('página do jogo com verificação Cloudflare'); }
     }
     GM_setValue('pg_fail_since', 0);
@@ -198,7 +207,16 @@
   // ---------- Histórico: golos sofridos + qualidade dos dados ----------
   const parseD = s => { const m = String(s).match(/^(\d\d)\/(\d\d)\/(\d\d)/); return m ? new Date(2000 + +m[1], +m[2] - 1, +m[3]) : null; };
   const daysAgo = d => (d ? Math.round((Date.now() - d.getTime()) / 864e5) : null);
+  // v3.27: o histórico das equipas não muda durante o jogo → 1 pedido por jogo (guardado 3 h em memória)
+  const concCache = {};
   async function conceded(id) {
+    const ck = concCache[id];
+    if (ck && Date.now() - ck.t < 3 * 3600000) return ck.v;
+    const v = await concededFetch(id);
+    concCache[id] = { t: Date.now(), v };
+    return v;
+  }
+  async function concededFetch(id) {
     const h = await pageGet('https://www.scoremer.com/pt/match_statistics/' + id);
     const hid = +(h.match(/home_id\.push\((\d+)\)/) || [])[1];
     const gid = +(h.match(/guest_id\.push\((\d+)\)/) || [])[1];
@@ -259,7 +277,7 @@
   const badge = document.createElement('div');
   badge.style.cssText = 'position:fixed;bottom:10px;left:10px;z-index:99999;background:#222;color:#fff;font:12px/1.4 Arial;padding:6px 10px;border-radius:4px;opacity:.9;max-width:90vw';
   document.body.appendChild(badge);
-  const VER = 'v3.26 · sofridos ' + (CFG.CONCEDED_MODE === 'all' ? 'TODOS' : 'HA');
+  const VER = 'v3.27 · sofridos ' + (CFG.CONCEDED_MODE === 'all' ? 'TODOS' : 'HA');
   const status = t => { badge.textContent = `⚽ Alerta golo tardio (${VER}) — ` + t; };
 
   // ---------- Caixa para colar o token (só aparece se faltar) ----------
@@ -320,6 +338,7 @@
   const totalOf = sc => String(sc).split('-').reduce((a, b) => a + (parseInt(b) || 0), 0);
 
   // Contexto "de campo": favorito, estado do jogo, quem está a atacar, histórico de cada lado
+  const readAt = {}; // v3.27: última leitura da página por jogo+parte
   async function features(x) {
     const fg = await freshGoals(x.id);
     const g = fg.goals;
@@ -383,6 +402,7 @@
     }
     const sent = GM_getValue(SENT_KEY, {});
     const inWinList = list.filter(x => x.half);
+    for (const k in readAt) if (Date.now() - readAt[k] > 3 * 3600000) delete readAt[k];
     let statErr = '', rej = 0, col = 0;
 
     for (const x of inWinList) {
@@ -392,6 +412,10 @@
       // candidato com golo recente: espera pelo minuto seguinte (só recolhe se estiver a sair da janela)
       if (isCand && !wantCol && x.last !== null && x.min - x.last < x.gap) continue;
 
+      // v3.27: cada jogo é lido no máximo 1 vez em cada 3 min na mesma parte (antes: todos os minutos)
+      const rk = x.id + x.half;
+      if (Date.now() - (readAt[rk] || 0) < 3 * 60000) continue;
+      readAt[rk] = Date.now();
       let F;
       try { F = await features(x); } catch (e) { statErr = 'eventos: ' + e.message; continue; }
       const { f, g, pr, c } = F;
