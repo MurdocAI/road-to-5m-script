@@ -18,6 +18,7 @@
 // @connect      hc-ping.com
 // @connect      api.github.com
 // @connect      raw.githubusercontent.com
+// @connect      127.0.0.1
 // @run-at       document-idle
 // ==/UserScript==
 

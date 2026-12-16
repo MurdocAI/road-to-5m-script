@@ -1,4 +1,4 @@
-// CORE 3.28 — código principal (o carregador vai buscar este ficheiro; a 1.ª linha tem de ser '// CORE x.y')
+// CORE 3.29 — código principal (o carregador vai buscar este ficheiro; a 1.ª linha tem de ser '// CORE x.y')
 (function () {
   'use strict';
 
@@ -67,7 +67,26 @@
     return '';
   }
 
-  async function tg(text) {
+  // v3.29: notificação push da app via o enviador local do servidor (r5m-push, 127.0.0.1:8765).
+  // Só se o carregador instalado já tiver '@connect 127.0.0.1' (senão o Tampermonkey abria um pedido de autorização).
+  // Não espera resposta e ignora falhas: o Telegram fica exatamente igual.
+  const canPush = () => { try { return ((GM_info && GM_info.script && GM_info.script.connects) || []).includes('127.0.0.1'); } catch (e) { return false; } };
+  function push(text, tag) {
+    if (!canPush()) return false;
+    const lines = String(text).split('\n');
+    try {
+      GM_xmlhttpRequest({
+        method: 'POST', url: 'http://127.0.0.1:8765/push', timeout: 5000,
+        headers: { 'Content-Type': 'application/json', 'X-R5M': '1' },
+        data: JSON.stringify({ title: lines[0], body: lines.slice(1).join('\n'), tag: String(tag || ''), url: '/#historial' }),
+        onload: () => {}, onerror: () => {}, ontimeout: () => {}
+      });
+    } catch (e) { /* ignora */ }
+    return true;
+  }
+
+  async function tg(text, tag) {
+    if (tag !== undefined) push(text, tag); // v3.29: só alertas, estratégias e ✅/❌ passam tag
     if (!TOKEN()) { status('Falta o token do Telegram — cola-o na caixa'); return false; }
     const cid = await chatId();
     if (!cid) { status('Sem chat id — manda uma mensagem ao teu bot no Telegram'); return false; }
@@ -277,7 +296,7 @@
   const badge = document.createElement('div');
   badge.style.cssText = 'position:fixed;bottom:10px;left:10px;z-index:99999;background:#222;color:#fff;font:12px/1.4 Arial;padding:6px 10px;border-radius:4px;opacity:.9;max-width:90vw';
   document.body.appendChild(badge);
-  const VER = 'v3.28 · sofridos ' + (CFG.CONCEDED_MODE === 'all' ? 'TODOS' : 'HA');
+  const VER = 'v3.29 · sofridos ' + (CFG.CONCEDED_MODE === 'all' ? 'TODOS' : 'HA');
   const status = t => { badge.textContent = `⚽ Alerta golo tardio (${VER}) — ` + t; };
 
   // ---------- Caixa para colar o token (só aparece se faltar) ----------
@@ -315,6 +334,7 @@
   });
   GM_registerMenuCommand('Enviar dados de hoje para o GitHub', async () => alert((await pushDay(ymd(new Date()))) ? 'Enviado.' : 'Falhou — configura primeiro o token do GitHub.'));
   GM_registerMenuCommand('Enviar histórico completo para o GitHub', async () => { if (!GM_getValue('gh_token', '')) { alert('Configura primeiro o token do GitHub.'); return; } const r = await pushAll(); alert(`Histórico enviado: ${r.ok}/${r.total} dias.`); });
+  GM_registerMenuCommand('Enviar notificação de teste (app)', () => alert(push('🧪 Teste push · script Scoremer\nSe vês isto na app, as notificações do Scoremer estão ligadas.', 'teste') ? 'Pedido enviado ao enviador local' : 'Sem permissão: falta @connect 127.0.0.1 — atualiza o script no Tampermonkey'));
   GM_registerMenuCommand('Enviar mensagem de teste', async () => alert((await tg('✅ Teste: script Scoremer ligado.')) ? 'Enviado' : 'Falhou — verifica token / mensagem ao bot'));
   GM_registerMenuCommand('Trocar token do Telegram', () => { GM_setValue('tg_token', ''); GM_setValue('chat_id', ''); location.reload(); });
   GM_registerMenuCommand('Limpar log', () => { if (confirm('Apagar todos os alertas guardados?')) { [LOG_KEY, NEAR_KEY, PEND_KEY, 'col_log', 'strat_log', 'strat_pending', 'final_track'].forEach(k => GM_setValue(k, [])); GM_setValue(SENT_KEY, {}); mirror(); } });
@@ -473,7 +493,7 @@
         `🔗 ${link}`
       ].filter(l => l !== null).join('\n');
 
-      if (await tg(msg)) {
+      if (await tg(msg, x.id)) {
         sent[x.id + x.half] = Date.now();
         GM_setValue(SENT_KEY, sent);
         if (CFG.AUTO_FAV) favStar(x.id);
@@ -520,7 +540,7 @@
         // 2,5 h, fecha N pela lista (um golo anulado nunca faz subir o marcador). Antes ficava à espera sem limite → res vazio.
         if (p.listEnd && !p.everUp && ageMin > 150) {
           updRow(p.key, p.uid, { res: 'N', golo_min: '', res_fonte: 'lista' });
-          if (p.alert) await tg(`❌ ⚽ ${p.label}\nSem golo (marcador da lista; página do jogo indisponível) → aposta perde`);
+          if (p.alert) await tg(`❌ ⚽ ${p.label}\nSem golo (marcador da lista; página do jogo indisponível) → aposta perde`, p.id);
         } else keep.push(p);
         continue;
       }
@@ -531,15 +551,15 @@
       const after = newGoalsAfter(goals, p.min, p.total0 ?? 0).filter(m => p.half === '2T' || m <= 45); // v3.21
       if (after.length) {
         updRow(p.key, p.uid, { res: 'S', golo_min: after[0] });
-        if (p.alert) await tg(`✅ ⚽ ${p.label}\nGolo aos ${after[0]}' → aposta ganha`);
+        if (p.alert) await tg(`✅ ⚽ ${p.label}\nGolo aos ${after[0]}' → aposta ganha`, p.id);
       } else if (!complete && ageMin < 150) {
         keep.push(p); // há golo no marcador ainda sem minuto (página atrasada): espera e volta a tentar — nunca dá ❌ à pressa
       } else if (!complete && increased && !ambiguous) {
         updRow(p.key, p.uid, { res: 'S', golo_min: '' });
-        if (p.alert) await tg(`✅ ⚽ ${p.label}\nGolo (minuto por confirmar) → aposta ganha`);
+        if (p.alert) await tg(`✅ ⚽ ${p.label}\nGolo (minuto por confirmar) → aposta ganha`, p.id);
       } else if (halfOver) {
         updRow(p.key, p.uid, { res: 'N', golo_min: '' });
-        if (p.alert) await tg(`❌ ⚽ ${p.label}\nSem golo → aposta perde`);
+        if (p.alert) await tg(`❌ ⚽ ${p.label}\nSem golo → aposta perde`, p.id);
       } else keep.push(p);
       await sleep(250);
     }
@@ -615,7 +635,7 @@
           extra ? `• ${extra.trim()}` : null,
           `🔗 https://www.scoremer.com/pt/match_live/${x.id}`
         ].filter(l => l !== null).join('\n');
-        if (await tg(msg)) {
+        if (await tg(msg, x.id)) {
           if (CFG.AUTO_FAV) favStar(x.id);
           const uid = sId + x.id + '_' + Date.now();
           addRow(STRAT_KEY, { uid, t: now(), estrategia: sId, id: x.id, lg: x.lg, home: x.home, away: x.away, min: x.min, score: x.score, hcap: x.hcap, fav, red_fav: v.red, amarelos: v.yel, res: '', res_min: '' });
@@ -681,8 +701,8 @@
         } catch (e) { if (age < 200) { keep.push(p); continue; } }
       }
       const evPatch = p.sId === 'S3' ? { res_evento: hit || p.evento ? 'S' : 'N' } : {};
-      if (hit) { updRow(STRAT_KEY, p.uid, { res: 'S', res_min: min, ...evPatch }); await tg(`✅ ${p.label}\n${p.sId === 'S3' ? 'Novo cartão' : 'Golo'} ${min === 'fim' ? 'no fim do jogo' : 'aos ' + min + "'"}${scorer ? ' (' + scorer + ')' : ''} → aposta ganha`); }
-      else if (over) { updRow(STRAT_KEY, p.uid, { res: 'N', res_min: '', ...evPatch }); await tg(`❌ ${p.label}\n${p.sId === 'S3' ? 'Sem mais amarelos' : 'Sem mais golos'} → aposta perde${p.evento ? '\n(houve vermelho/2.º amarelo: conta na estatística, não na aposta)' : ''}`); }
+      if (hit) { updRow(STRAT_KEY, p.uid, { res: 'S', res_min: min, ...evPatch }); await tg(`✅ ${p.label}\n${p.sId === 'S3' ? 'Novo cartão' : 'Golo'} ${min === 'fim' ? 'no fim do jogo' : 'aos ' + min + "'"}${scorer ? ' (' + scorer + ')' : ''} → aposta ganha`, p.id); }
+      else if (over) { updRow(STRAT_KEY, p.uid, { res: 'N', res_min: '', ...evPatch }); await tg(`❌ ${p.label}\n${p.sId === 'S3' ? 'Sem mais amarelos' : 'Sem mais golos'} → aposta perde${p.evento ? '\n(houve vermelho/2.º amarelo: conta na estatística, não na aposta)' : ''}`, p.id); }
       else keep.push(p);
       await sleep(250);
     }
@@ -761,14 +781,14 @@
               const base = p.sId === 'S5' ? nwPart : nw;
               if (p.F) patch.res_fav = base.some(g => g.side === p.F) ? 'S' : 'N';
               const res = base.length ? 'S' : 'N';
-              if (row.res && row.res !== res) { patch.res = res; patch.res_min = res === 'S' ? base[0].m : ''; patch.res_corrigido = 'página'; await tg(`⚠️ Correção ${p.sId} · ${p.home} ${fin[0]}-${fin[1]} ${p.away}\nNa página do jogo: ${res === 'S' ? 'houve golo aos ' + base[0].m + "' → ✅" : 'sem golo válido (anulado?) → ❌'}`); }
+              if (row.res && row.res !== res) { patch.res = res; patch.res_min = res === 'S' ? base[0].m : ''; patch.res_corrigido = 'página'; await tg(`⚠️ Correção ${p.sId} · ${p.home} ${fin[0]}-${fin[1]} ${p.away}\nNa página do jogo: ${res === 'S' ? 'houve golo aos ' + base[0].m + "' → ✅" : 'sem golo válido (anulado?) → ❌'}`, p.id); }
             }
           } else {
             const res = nwPart.length ? 'S' : 'N';
             if (row.res === 'S' && res === 'S' && (row.golo_min === '' || row.golo_min == null)) patch.golo_min = nwPart[0].m; // v3.23: completa o minuto que faltava
             if (row.res && row.res !== res) {
               patch.res = res; patch.golo_min = res === 'S' ? nwPart[0].m : ''; patch.res_corrigido = 'página';
-              if (p.key === LOG_KEY) await tg(`⚠️ Correção alerta · ${p.home} ${fin[0]}-${fin[1]} ${p.away} (${p.half})\nNa página do jogo: ${res === 'S' ? 'houve golo aos ' + nwPart[0].m + "' → ✅" : 'sem golo válido (anulado?) → ❌'}`);
+              if (p.key === LOG_KEY) await tg(`⚠️ Correção alerta · ${p.home} ${fin[0]}-${fin[1]} ${p.away} (${p.half})\nNa página do jogo: ${res === 'S' ? 'houve golo aos ' + nwPart[0].m + "' → ✅" : 'sem golo válido (anulado?) → ❌'}`, p.id);
             }
           }
           updRow(p.key, p.uid, patch);
