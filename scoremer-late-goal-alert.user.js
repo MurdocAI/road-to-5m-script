@@ -3,7 +3,7 @@
 // @namespace    road-to-5m
 // @updateURL    https://raw.githubusercontent.com/MurdocAI/road-to-5m-script/main/scoremer-late-goal-alert.user.js
 // @downloadURL  https://raw.githubusercontent.com/MurdocAI/road-to-5m-script/main/scoremer-late-goal-alert.user.js
-// @version      3.29
+// @version      3.30
 // @description  Lê a lista live completa (lv.scoremer.com) a cada minuto; alerta Telegram quando um jogo cumpre as 3 regras. Atualiza-se sozinho a partir do GitHub.
 // @match        https://lv.scoremer.com/pt/
 // @match        https://lv.scoremer.com/pt/#*
@@ -28,7 +28,7 @@
 // De 15 em 15 min pergunta ao GitHub se há versão nova (não toca no Scoremer). Se houver, recarrega a página
 // UMA vez, num minuto em que nenhum jogo com |AH| >= 1 esteja nas janelas (30–38' / 76–85'), no máximo 45 min depois.
 const R5M_CORE_URL = 'https://raw.githubusercontent.com/MurdocAI/road-to-5m-script/main/core.js';
-const R5M_EMBED_VER = '3.29';
+const R5M_EMBED_VER = '3.30';
 const r5mVer = code => ((String(code || '').match(/^\/\/ CORE (\d+(?:\.\d+)*)/) || [])[1]) || '';
 const r5mCmp = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; };
 function r5mTg(text) {
@@ -91,7 +91,7 @@ setInterval(r5mMaybeReload, 60 * 1000);
 // =============================================================
 
 if (!r5mRan) {
-// ----- versão embutida (v3.29) -----
+// ----- versão embutida (v3.30) -----
 (function () {
   'use strict';
 
@@ -164,22 +164,25 @@ if (!r5mRan) {
   // Só se o carregador instalado já tiver '@connect 127.0.0.1' (senão o Tampermonkey abria um pedido de autorização).
   // Não espera resposta e ignora falhas: o Telegram fica exatamente igual.
   const canPush = () => { try { return ((GM_info && GM_info.script && GM_info.script.connects) || []).includes('127.0.0.1'); } catch (e) { return false; } };
-  function push(text, tag) {
+  // v3.30: título/corpo em PT + EN (app escolhe pela língua); sem a linha 🔗 do Scoremer (o "[servidor]" só existe no Telegram)
+  const H_EN = h => String(h).replace(/(^|\()([12])T\b/g, '$1$2H');
+  function push(text, tag, en) {
     if (!canPush()) return false;
-    const lines = String(text).split('\n');
+    const clean = t => String(t).split('\n').filter(l => !l.startsWith('🔗'));
+    const lines = clean(text), le = en ? clean(en) : null;
     try {
       GM_xmlhttpRequest({
         method: 'POST', url: 'http://127.0.0.1:8765/push', timeout: 5000,
         headers: { 'Content-Type': 'application/json', 'X-R5M': '1' },
-        data: JSON.stringify({ title: lines[0], body: lines.slice(1).join('\n'), tag: String(tag || ''), url: '/#historial' }),
+        data: JSON.stringify(Object.assign({ title: lines[0], body: lines.slice(1).join('\n') }, le ? { title_en: le[0], body_en: le.slice(1).join('\n') } : {}, { tag: String(tag || ''), url: '/#historial' })),
         onload: () => {}, onerror: () => {}, ontimeout: () => {}
       });
     } catch (e) { /* ignora */ }
     return true;
   }
 
-  async function tg(text, tag) {
-    if (tag !== undefined) push(text, tag); // v3.29: só alertas, estratégias e ✅/❌ passam tag
+  async function tg(text, tag, en) {
+    if (tag !== undefined) push(text, tag, en); // v3.29: só alertas, estratégias e ✅/❌ passam tag
     if (!TOKEN()) { status('Falta o token do Telegram — cola-o na caixa'); return false; }
     const cid = await chatId();
     if (!cid) { status('Sem chat id — manda uma mensagem ao teu bot no Telegram'); return false; }
@@ -389,7 +392,7 @@ if (!r5mRan) {
   const badge = document.createElement('div');
   badge.style.cssText = 'position:fixed;bottom:10px;left:10px;z-index:99999;background:#222;color:#fff;font:12px/1.4 Arial;padding:6px 10px;border-radius:4px;opacity:.9;max-width:90vw';
   document.body.appendChild(badge);
-  const VER = 'v3.29 · sofridos ' + (CFG.CONCEDED_MODE === 'all' ? 'TODOS' : 'HA');
+  const VER = 'v3.30 · sofridos ' + (CFG.CONCEDED_MODE === 'all' ? 'TODOS' : 'HA');
   const status = t => { badge.textContent = `⚽ Alerta golo tardio (${VER}) — ` + t; };
 
   // ---------- Caixa para colar o token (só aparece se faltar) ----------
@@ -427,7 +430,7 @@ if (!r5mRan) {
   });
   GM_registerMenuCommand('Enviar dados de hoje para o GitHub', async () => alert((await pushDay(ymd(new Date()))) ? 'Enviado.' : 'Falhou — configura primeiro o token do GitHub.'));
   GM_registerMenuCommand('Enviar histórico completo para o GitHub', async () => { if (!GM_getValue('gh_token', '')) { alert('Configura primeiro o token do GitHub.'); return; } const r = await pushAll(); alert(`Histórico enviado: ${r.ok}/${r.total} dias.`); });
-  GM_registerMenuCommand('Enviar notificação de teste (app)', () => alert(push('🧪 Teste push · script Scoremer\nSe vês isto na app, as notificações do Scoremer estão ligadas.', 'teste') ? 'Pedido enviado ao enviador local' : 'Sem permissão: falta @connect 127.0.0.1 — atualiza o script no Tampermonkey'));
+  GM_registerMenuCommand('Enviar notificação de teste (app)', () => alert(push('🔔 Teste de notificação\nSe vês isto em português, as notificações estão ligadas.', 'teste', '🔔 Notification test\nIf you see this in English, notifications are on.') ? 'Pedido enviado ao enviador local' : 'Sem permissão: falta @connect 127.0.0.1 — atualiza o script no Tampermonkey'));
   GM_registerMenuCommand('Enviar mensagem de teste', async () => alert((await tg('✅ Teste: script Scoremer ligado.')) ? 'Enviado' : 'Falhou — verifica token / mensagem ao bot'));
   GM_registerMenuCommand('Trocar token do Telegram', () => { GM_setValue('tg_token', ''); GM_setValue('chat_id', ''); location.reload(); });
   GM_registerMenuCommand('Limpar log', () => { if (confirm('Apagar todos os alertas guardados?')) { [LOG_KEY, NEAR_KEY, PEND_KEY, 'col_log', 'strat_log', 'strat_pending', 'final_track'].forEach(k => GM_setValue(k, [])); GM_setValue(SENT_KEY, {}); mirror(); } });
@@ -586,7 +589,27 @@ if (!r5mRan) {
         `🔗 ${link}`
       ].filter(l => l !== null).join('\n');
 
-      if (await tg(msg, x.id)) {
+      const hEn = H_EN(x.half);
+      const msgEn = [
+        `⚽ LATE GOAL · ${hEn} ${x.min}'`,
+        `${x.home} ${x.score} ${x.away}`,
+        `🏆 ${x.lg}`,
+        '',
+        `📋 Clear favourite + team that concedes a lot, no goal for ${x.min - x.last}' → match should have one more goal`,
+        `💰 BET: Over ${x.total}.5 goals ${x.half === '1T' ? '1st half — 1 more goal before half-time' : '(match) — 1 more goal before full time'}`,
+        `⚠️ Check odds ≥ 2.0`,
+        abrandou ? `⚠️ SLOWED DOWN: pressure dropping in the last 10' — watch` : null,
+        '',
+        `📊 Data`,
+        `• Opening AH ${x.hcap} (fav: ${FAV_EN[f.fav] || f.fav}) | goal line ${x.line} | ${ESTADO_EN[f.estado] || f.estado}`,
+        `• Conceded last 6: home ${c.H.avg} / away ${c.A.avg} | underdog concedes ${f.sof_azarao}, fav scores ${f.marc_fav}`,
+        pr ? `• Pressure (dangerous attacks): last 10' ${pr.d10} vs last 20' ${pr.d20} (${pr.pct === null ? 'n/a' : (pr.pct >= 0 ? '+' : '') + pr.pct + '%'}) | fav ${f.fav_quota_ap10_pct}% of DA` : `• ⚠️ Pressure n/a (no charts) — check yourself`,
+        pr ? `• Shots last 10': fav ${f.fav_rem10} / underdog ${f.azar_rem10}` : null,
+        (f.verm_casa || f.verm_fora) ? `• 🟥 Red cards: home ${f.verm_casa} / away ${f.verm_fora}` : null,
+        `• Last goal: ${x.last}' (${x.min - x.last}' ago, min. ${x.gap}')`
+      ].filter(l => l !== null).join('\n');
+
+      if (await tg(msg, x.id, msgEn)) {
         sent[x.id + x.half] = Date.now();
         GM_setValue(SENT_KEY, sent);
         if (CFG.AUTO_FAV) favStar(x.id);
@@ -633,7 +656,7 @@ if (!r5mRan) {
         // 2,5 h, fecha N pela lista (um golo anulado nunca faz subir o marcador). Antes ficava à espera sem limite → res vazio.
         if (p.listEnd && !p.everUp && ageMin > 150) {
           updRow(p.key, p.uid, { res: 'N', golo_min: '', res_fonte: 'lista' });
-          if (p.alert) await tg(`❌ ⚽ ${p.label}\nSem golo (marcador da lista; página do jogo indisponível) → aposta perde`, p.id);
+          if (p.alert) await tg(`❌ ⚽ ${p.label}\nSem golo (marcador da lista; página do jogo indisponível) → aposta perde`, p.id, `❌ ⚽ ${H_EN(p.label)}\nNo goal (live score; match page unavailable) → bet loses`);
         } else keep.push(p);
         continue;
       }
@@ -644,15 +667,15 @@ if (!r5mRan) {
       const after = newGoalsAfter(goals, p.min, p.total0 ?? 0).filter(m => p.half === '2T' || m <= 45); // v3.21
       if (after.length) {
         updRow(p.key, p.uid, { res: 'S', golo_min: after[0] });
-        if (p.alert) await tg(`✅ ⚽ ${p.label}\nGolo aos ${after[0]}' → aposta ganha`, p.id);
+        if (p.alert) await tg(`✅ ⚽ ${p.label}\nGolo aos ${after[0]}' → aposta ganha`, p.id, `✅ ⚽ ${H_EN(p.label)}\nGoal at ${after[0]}' → bet wins`);
       } else if (!complete && ageMin < 150) {
         keep.push(p); // há golo no marcador ainda sem minuto (página atrasada): espera e volta a tentar — nunca dá ❌ à pressa
       } else if (!complete && increased && !ambiguous) {
         updRow(p.key, p.uid, { res: 'S', golo_min: '' });
-        if (p.alert) await tg(`✅ ⚽ ${p.label}\nGolo (minuto por confirmar) → aposta ganha`, p.id);
+        if (p.alert) await tg(`✅ ⚽ ${p.label}\nGolo (minuto por confirmar) → aposta ganha`, p.id, `✅ ⚽ ${H_EN(p.label)}\nGoal (minute to be confirmed) → bet wins`);
       } else if (halfOver) {
         updRow(p.key, p.uid, { res: 'N', golo_min: '' });
-        if (p.alert) await tg(`❌ ⚽ ${p.label}\nSem golo → aposta perde`, p.id);
+        if (p.alert) await tg(`❌ ⚽ ${p.label}\nSem golo → aposta perde`, p.id, `❌ ⚽ ${H_EN(p.label)}\nNo goal → bet loses`);
       } else keep.push(p);
       await sleep(250);
     }
@@ -670,6 +693,17 @@ if (!r5mRan) {
     S5: 'Favorito a perder por 2 na 1ª parte e fez o 2-1 → mais um golo antes do intervalo',
     S6: '0-0 aos 75\' e o favorito marcou → jogo deve ter mais um golo'
   };
+  const STRATS_EN = {
+    S1: 'Red card on the favourite (no goal from them yet) → match should have one more goal',
+    S2: 'Favourite 3+ down (since before 80\') without scoring → match should have one more goal',
+    S3: 'Favourite losing/level and pushing since 80\' → one more yellow',
+    S4: 'Favourite was 3+ down and is now 1 behind → match should have one more goal',
+    S5: 'Favourite 2 down in the 1st half and made it 2-1 → one more goal before half-time',
+    S6: '0-0 at 75\' and the favourite scored → match should have one more goal'
+  };
+  const STRAT_NAME_EN = { S1: 'Red card on favourite', S2: 'Consolation goal', S3: 'One more yellow', S4: 'Comeback to level', S5: 'Reaction before half-time', S6: 'After the late 1-0' };
+  const ESTADO_EN = { 'sem favorito': 'no favourite', 'fav +2 ou mais': 'fav +2 or more', 'fav +1': 'fav +1', 'empate': 'level', 'fav a perder': 'fav losing' };
+  const FAV_EN = { casa: 'home', fora: 'away', nenhum: 'none' };
   const STRAT_NAME = { S1: 'Vermelho no favorito', S2: 'Golo de honra', S3: 'Mais um amarelo', S4: 'Remontada até ao empate', S5: 'Reação antes do intervalo', S6: 'Depois do 1-0 tardio' };
   function favView(x) {
     const [gh, ga] = x.score.split('-').map(n => parseInt(n) || 0);
@@ -728,7 +762,25 @@ if (!r5mRan) {
           extra ? `• ${extra.trim()}` : null,
           `🔗 https://www.scoremer.com/pt/match_live/${x.id}`
         ].filter(l => l !== null).join('\n');
-        if (await tg(msg, x.id)) {
+        const betEn = {
+          S3: `Over ${v.yel}.5 yellow cards (match) — 1 more yellow before full time (red cards don't count)`,
+          S5: `Over ${tot}.5 goals 1st half — 1 more goal (either team) before half-time`
+        }[sId] || `Over ${tot}.5 goals (match) — 1 more goal from either team`;
+        const msgEn = [
+          `🎯 ${sId} · ${STRAT_NAME_EN[sId]}`,
+          `${x.home} ${x.score} ${x.away} | ${x.min}'`,
+          `🏆 ${x.lg}`,
+          '',
+          `📋 ${STRATS_EN[sId]}`,
+          `💰 BET: ${betEn}`,
+          `⚠️ Check odds ≥ 2.0`,
+          '',
+          `📊 Data`,
+          `• Favourite: ${fav} (AH ${x.hcap}) | underdog: ${azar}`,
+          `• Cards: 🟨 ${v.yel} | 🟥 home ${x.redH} / away ${x.redA}`,
+          sId === 'S3' && x._pr ? `• S3: Favourite with ${Math.round(x._pr[v.F].a10 / x._pr.d10 * 100)}% of dangerous attacks in the last 10' | yellows so far: ${v.yel}` : null
+        ].filter(l => l !== null).join('\n');
+        if (await tg(msg, x.id, msgEn)) {
           if (CFG.AUTO_FAV) favStar(x.id);
           const uid = sId + x.id + '_' + Date.now();
           addRow(STRAT_KEY, { uid, t: now(), estrategia: sId, id: x.id, lg: x.lg, home: x.home, away: x.away, min: x.min, score: x.score, hcap: x.hcap, fav, red_fav: v.red, amarelos: v.yel, res: '', res_min: '' });
@@ -794,8 +846,8 @@ if (!r5mRan) {
         } catch (e) { if (age < 200) { keep.push(p); continue; } }
       }
       const evPatch = p.sId === 'S3' ? { res_evento: hit || p.evento ? 'S' : 'N' } : {};
-      if (hit) { updRow(STRAT_KEY, p.uid, { res: 'S', res_min: min, ...evPatch }); await tg(`✅ ${p.label}\n${p.sId === 'S3' ? 'Novo cartão' : 'Golo'} ${min === 'fim' ? 'no fim do jogo' : 'aos ' + min + "'"}${scorer ? ' (' + scorer + ')' : ''} → aposta ganha`, p.id); }
-      else if (over) { updRow(STRAT_KEY, p.uid, { res: 'N', res_min: '', ...evPatch }); await tg(`❌ ${p.label}\n${p.sId === 'S3' ? 'Sem mais amarelos' : 'Sem mais golos'} → aposta perde${p.evento ? '\n(houve vermelho/2.º amarelo: conta na estatística, não na aposta)' : ''}`, p.id); }
+      if (hit) { updRow(STRAT_KEY, p.uid, { res: 'S', res_min: min, ...evPatch }); await tg(`✅ ${p.label}\n${p.sId === 'S3' ? 'Novo cartão' : 'Golo'} ${min === 'fim' ? 'no fim do jogo' : 'aos ' + min + "'"}${scorer ? ' (' + scorer + ')' : ''} → aposta ganha`, p.id, `✅ ${p.label}\n${p.sId === 'S3' ? 'New card' : 'Goal'} ${min === 'fim' ? 'at the end of the match' : 'at ' + min + "'"}${scorer ? ' (' + scorer + ')' : ''} → bet wins`); }
+      else if (over) { updRow(STRAT_KEY, p.uid, { res: 'N', res_min: '', ...evPatch }); await tg(`❌ ${p.label}\n${p.sId === 'S3' ? 'Sem mais amarelos' : 'Sem mais golos'} → aposta perde${p.evento ? '\n(houve vermelho/2.º amarelo: conta na estatística, não na aposta)' : ''}`, p.id, `❌ ${p.label}\n${p.sId === 'S3' ? 'No more yellows' : 'No more goals'} → bet loses${p.evento ? '\n(there was a red/2nd yellow: counts in the stats, not in the bet)' : ''}`); }
       else keep.push(p);
       await sleep(250);
     }
@@ -874,14 +926,14 @@ if (!r5mRan) {
               const base = p.sId === 'S5' ? nwPart : nw;
               if (p.F) patch.res_fav = base.some(g => g.side === p.F) ? 'S' : 'N';
               const res = base.length ? 'S' : 'N';
-              if (row.res && row.res !== res) { patch.res = res; patch.res_min = res === 'S' ? base[0].m : ''; patch.res_corrigido = 'página'; await tg(`⚠️ Correção ${p.sId} · ${p.home} ${fin[0]}-${fin[1]} ${p.away}\nNa página do jogo: ${res === 'S' ? 'houve golo aos ' + base[0].m + "' → ✅" : 'sem golo válido (anulado?) → ❌'}`, p.id); }
+              if (row.res && row.res !== res) { patch.res = res; patch.res_min = res === 'S' ? base[0].m : ''; patch.res_corrigido = 'página'; await tg(`⚠️ Correção ${p.sId} · ${p.home} ${fin[0]}-${fin[1]} ${p.away}\nNa página do jogo: ${res === 'S' ? 'houve golo aos ' + base[0].m + "' → ✅" : 'sem golo válido (anulado?) → ❌'}`, p.id, `⚠️ Correction ${p.sId} · ${p.home} ${fin[0]}-${fin[1]} ${p.away}\nOn the match page: ${res === 'S' ? 'goal at ' + base[0].m + "' → ✅" : 'no valid goal (disallowed?) → ❌'}`); }
             }
           } else {
             const res = nwPart.length ? 'S' : 'N';
             if (row.res === 'S' && res === 'S' && (row.golo_min === '' || row.golo_min == null)) patch.golo_min = nwPart[0].m; // v3.23: completa o minuto que faltava
             if (row.res && row.res !== res) {
               patch.res = res; patch.golo_min = res === 'S' ? nwPart[0].m : ''; patch.res_corrigido = 'página';
-              if (p.key === LOG_KEY) await tg(`⚠️ Correção alerta · ${p.home} ${fin[0]}-${fin[1]} ${p.away} (${p.half})\nNa página do jogo: ${res === 'S' ? 'houve golo aos ' + nwPart[0].m + "' → ✅" : 'sem golo válido (anulado?) → ❌'}`, p.id);
+              if (p.key === LOG_KEY) await tg(`⚠️ Correção alerta · ${p.home} ${fin[0]}-${fin[1]} ${p.away} (${p.half})\nNa página do jogo: ${res === 'S' ? 'houve golo aos ' + nwPart[0].m + "' → ✅" : 'sem golo válido (anulado?) → ❌'}`, p.id, `⚠️ Correction alert · ${p.home} ${fin[0]}-${fin[1]} ${p.away} (${H_EN(p.half)})\nOn the match page: ${res === 'S' ? 'goal at ' + nwPart[0].m + "' → ✅" : 'no valid goal (disallowed?) → ❌'}`);
             }
           }
           updRow(p.key, p.uid, patch);
