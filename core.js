@@ -1,4 +1,4 @@
-// CORE 3.30 — código principal (o carregador vai buscar este ficheiro; a 1.ª linha tem de ser '// CORE x.y')
+// CORE 3.31 — código principal (o carregador vai buscar este ficheiro; a 1.ª linha tem de ser '// CORE x.y')
 (function () {
   'use strict';
 
@@ -30,8 +30,8 @@
     AUTO_FAV: true,         // marca o jogo como favorito no Scoremer (notificações de golo)
     WIN_1H: [32, 37],       // janela de alerta 1ª parte (minuto do jogo)
     WIN_2H: [77, 82],       // janela de alerta 2ª parte
-    HOUR_FROM: 0,           // (v3.24) corre 24h por dia (antes 8h–23h) — decisão D8 do Manu, 05/12
-    HOUR_TO: 24,            // alertas, estratégias e recolha também de noite
+    HOUR_FROM: 8,           // (v3.31, 18/12) volta às 8h–23h — D8 alterada: bloqueio do servidor + verificações Cloudflare de madrugada sem ninguém
+    HOUR_TO: 23,            // …até às 23h; resultados e sinal de vida continuam fora de horas
     POLL_SEC: 60,
     SUMMARY_HOUR: 23,       // resumo diário no Telegram às 23:30
     SUMMARY_MIN: 30,
@@ -299,7 +299,7 @@
   const badge = document.createElement('div');
   badge.style.cssText = 'position:fixed;bottom:10px;left:10px;z-index:99999;background:#222;color:#fff;font:12px/1.4 Arial;padding:6px 10px;border-radius:4px;opacity:.9;max-width:90vw';
   document.body.appendChild(badge);
-  const VER = 'v3.30 · sofridos ' + (CFG.CONCEDED_MODE === 'all' ? 'TODOS' : 'HA');
+  const VER = 'v3.31 · sofridos ' + (CFG.CONCEDED_MODE === 'all' ? 'TODOS' : 'HA');
   const status = t => { badge.textContent = `⚽ Alerta golo tardio (${VER}) — ` + t; };
 
   // ---------- Caixa para colar o token (só aparece se faltar) ----------

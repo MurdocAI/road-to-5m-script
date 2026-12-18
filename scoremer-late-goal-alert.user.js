@@ -3,7 +3,7 @@
 // @namespace    road-to-5m
 // @updateURL    https://raw.githubusercontent.com/MurdocAI/road-to-5m-script/main/scoremer-late-goal-alert.user.js
 // @downloadURL  https://raw.githubusercontent.com/MurdocAI/road-to-5m-script/main/scoremer-late-goal-alert.user.js
-// @version      3.30
+// @version      3.31
 // @description  Lê a lista live completa (lv.scoremer.com) a cada minuto; alerta Telegram quando um jogo cumpre as 3 regras. Atualiza-se sozinho a partir do GitHub.
 // @match        https://lv.scoremer.com/pt/
 // @match        https://lv.scoremer.com/pt/#*
@@ -28,7 +28,7 @@
 // De 15 em 15 min pergunta ao GitHub se há versão nova (não toca no Scoremer). Se houver, recarrega a página
 // UMA vez, num minuto em que nenhum jogo com |AH| >= 1 esteja nas janelas (30–38' / 76–85'), no máximo 45 min depois.
 const R5M_CORE_URL = 'https://raw.githubusercontent.com/MurdocAI/road-to-5m-script/main/core.js';
-const R5M_EMBED_VER = '3.30';
+const R5M_EMBED_VER = '3.31';
 const r5mVer = code => ((String(code || '').match(/^\/\/ CORE (\d+(?:\.\d+)*)/) || [])[1]) || '';
 const r5mCmp = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; };
 function r5mTg(text) {
@@ -91,7 +91,7 @@ setInterval(r5mMaybeReload, 60 * 1000);
 // =============================================================
 
 if (!r5mRan) {
-// ----- versão embutida (v3.30) -----
+// ----- versão embutida (v3.31) -----
 (function () {
   'use strict';
 
@@ -123,8 +123,8 @@ if (!r5mRan) {
     AUTO_FAV: true,         // marca o jogo como favorito no Scoremer (notificações de golo)
     WIN_1H: [32, 37],       // janela de alerta 1ª parte (minuto do jogo)
     WIN_2H: [77, 82],       // janela de alerta 2ª parte
-    HOUR_FROM: 0,           // (v3.24) corre 24h por dia (antes 8h–23h) — decisão D8 do Manu, 05/12
-    HOUR_TO: 24,            // alertas, estratégias e recolha também de noite
+    HOUR_FROM: 8,           // (v3.31, 18/12) volta às 8h–23h — D8 alterada: bloqueio do servidor + verificações Cloudflare de madrugada sem ninguém
+    HOUR_TO: 23,            // …até às 23h; resultados e sinal de vida continuam fora de horas
     POLL_SEC: 60,
     SUMMARY_HOUR: 23,       // resumo diário no Telegram às 23:30
     SUMMARY_MIN: 30,
@@ -392,7 +392,7 @@ if (!r5mRan) {
   const badge = document.createElement('div');
   badge.style.cssText = 'position:fixed;bottom:10px;left:10px;z-index:99999;background:#222;color:#fff;font:12px/1.4 Arial;padding:6px 10px;border-radius:4px;opacity:.9;max-width:90vw';
   document.body.appendChild(badge);
-  const VER = 'v3.30 · sofridos ' + (CFG.CONCEDED_MODE === 'all' ? 'TODOS' : 'HA');
+  const VER = 'v3.31 · sofridos ' + (CFG.CONCEDED_MODE === 'all' ? 'TODOS' : 'HA');
   const status = t => { badge.textContent = `⚽ Alerta golo tardio (${VER}) — ` + t; };
 
   // ---------- Caixa para colar o token (só aparece se faltar) ----------
